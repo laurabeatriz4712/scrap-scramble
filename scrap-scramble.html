@@ -24,7 +24,7 @@ canvas{display:block}
 
 <script id="physics">
 // ---------- Physics (no rendering code, so it can be tested alone) ----------
-const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5, reel:2.5, webRange:32, webSpeed:16 };
+const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5, tug:3, webRange:32, webSpeed:16 };
 const V = (x=0,y=0,z=0)=>({x,y,z});
 const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.z);
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -101,13 +101,12 @@ function aim(o,d,max){
   }
   return null;
 }
-// Stick a web: set the rope length and give a springy first yank toward it.
+// Stick a web. It never pulls by itself: you go up only by tugging on it.
 function attachWeb(P,i,anchor,head){
-  const d=sub(anchor,add(P.pos,add(head,V(0,-0.3,0)))), l=len(d)||1, n=mul(d,1/l);
-  P.ropes[i]={anchor, len:Math.max(1.2,l*0.97)};
-  const toward=dot(P.vel,n); if(toward<4) P.vel=add(P.vel,mul(n,4-toward));
-  if(n.y>0.2) P.vel.y=Math.max(P.vel.y,3.5);
-  P.hands.forEach(h=>{h.anchor=null;h.last=null;}); P.touching=false; P.history=[];
+  const chest=add(P.pos,add(head,V(0,-0.3,0))), floor=raycast(chest,V(0,-1,0),1.8);
+  // standing: leave enough slack to settle on the floor, so the web doesn't drag you
+  const l=Math.max(len(sub(anchor,chest)), floor?len(sub(anchor,V(chest.x,floor.point.y+0.37,chest.z))):0);
+  P.ropes[i]={anchor, len:Math.max(1.2,l), last:null};
 }
 
 function makePlayer(x,y,z){
@@ -138,16 +137,31 @@ function stepPlayer(P, head, hands, dt){
     const m=mul(moves.reduce(add,V()),1/moves.length);
     P.pos=add(P.pos,m); P.vel=V();
   }
-  // webs: a rope that can go slack but never stretch, and slowly reels you in
-  for(const w of P.ropes) if(w) w.len=Math.max(1.2,w.len-CFG.reel*dt);
+  // tug: moving your hand away from where the web is stuck pulls you up it
+  P.ropes.forEach((w,i)=>{
+    if(!w) return;
+    const rel=sub(hands[i],head);
+    if(w.last){
+      const to=sub(w.anchor,add(P.pos,hands[i])), n=mul(to,1/(len(to)||1));
+      const moved=-dot(sub(rel,w.last),n), speed=moved/dt;
+      if(speed>0.45 && moved<0.2){
+        w.len=Math.max(1.2,Math.min(w.len,len(sub(w.anchor,add(P.pos,add(head,V(0,-0.3,0))))))-moved*CFG.tug);
+        const want=Math.min(9,speed*CFG.tug), have=dot(P.vel,n);
+        if(have<want) P.vel=add(P.vel,mul(n,want-have));
+        P.hands.forEach(h=>{h.anchor=null;h.last=null;}); P.touching=false; P.history=[];
+      }
+    }
+    w.last=rel;
+  });
+  // webs: a rope that can go slack but never stretch
   for(let k=0;k<3;k++) for(const w of P.ropes){
     if(!w) continue;
     const d=sub(add(P.pos,add(head,V(0,-0.3,0))),w.anchor), l=len(d);
     if(l<=w.len) continue;
     const n=mul(d,1/l);
     P.pos=sub(P.pos,mul(n,Math.min(l-w.len,CFG.webSpeed*dt)));
-    const out=dot(P.vel,n), pull=w.len>1.2?-CFG.reel:0;
-    if(out>pull) P.vel=sub(P.vel,mul(n,out-pull));
+    const out=dot(P.vel,n);
+    if(out>0) P.vel=sub(P.vel,mul(n,out));
   }
   if(P.ropes[0]||P.ropes[1]){ const sp=len(P.vel); if(sp>CFG.webSpeed) P.vel=mul(P.vel,CFG.webSpeed/sp); }
   // keep the head and torso out of walls
@@ -546,9 +560,70 @@ function shoot(i,wrist,dir){
   w.flight=Math.max(0.06,wrist.distanceTo(w.end)/55);
   w.pts.forEach((p,k)=>{ p.copy(wrist); w.old[k].copy(wrist); });
 }
+// A released web is handed to the "fallen" list, so it can crumble while you fire a new one.
+const fallen=[], crumbGeo=new THREE.IcosahedronGeometry(0.018,0);
+const crumbs=Array.from({length:90},()=>{ const m=new THREE.Mesh(crumbGeo,gooMat); m.visible=false; scene.add(m); return {m,v:0,life:0}; });
+let nextCrumb=0;
 function release(i){
   me.ropes[i]=null;
-  const w=strands[i]; if(w.state!=='off'){ w.state='fall'; w.t=0; }
+  const w=strands[i]; if(w.state==='off') return;
+  w.t=0; w.state='fall'; w.dieAt=Array.from({length:N},()=>1.2+Math.random()*3.3); w.gone=new Array(N).fill(false); w.drop=0;
+  fallen.push(w); strands[i]=makeStrand();
+}
+function updateFallen(dt){
+  const step=Math.min(dt,0.025), d=new THREE.Vector3();
+  for(let f=fallen.length-1;f>=0;f--){
+    const w=fallen[f]; w.t+=dt;
+    for(let k=0;k<N;k++){
+      const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.98, vy=(p.y-o.y)*0.98, vz=(p.z-o.z)*0.98;
+      o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
+    }
+    for(let n=0;n<5;n++) for(let k=0;k<N-1;k++){
+      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
+      const l=d.length()||1e-6; if(l<=w.rest) continue;
+      d.multiplyScalar(0.5*(l-w.rest)/l); p.add(d); q.sub(d);
+    }
+    // land on floors and boxes and stick there
+    for(let k=0;k<N;k++){
+      const p=w.pts[k], hit=pushOut(V(p.x,p.y,p.z),0.012);
+      if(hit.normal){ p.set(hit.pos.x,hit.pos.y,hit.pos.z); w.old[k].copy(p); }
+    }
+    // bits break off one by one
+    for(let k=0;k<N;k++) if(!w.gone[k] && w.t>w.dieAt[k]){
+      w.gone[k]=true;
+      const c=crumbs[nextCrumb++%crumbs.length]; c.m.position.copy(w.pts[k]); c.m.visible=true; c.v=0; c.life=1.4;
+    }
+    if(w.splat.visible){
+      w.drop+=7*dt; w.splat.position.y=Math.max(0.02,w.splat.position.y-w.drop*dt);
+      w.splat.scale.setScalar(Math.max(0,1-w.t/4));
+    }
+    drawStrand(w,f,k=>w.gone[k]?0:Math.max(0,1-Math.max(0,w.t-1)/(w.dieAt[k]-0.8)*0.6),0);
+    if(w.t>4.6){ scene.remove(w.mesh,w.splat); w.mesh.geometry.dispose(); fallen.splice(f,1); }
+  }
+  for(const c of crumbs){
+    if(c.life<=0) continue;
+    c.life-=dt; c.v-=7*dt; c.m.position.y+=c.v*dt;
+    const hit=pushOut(V(c.m.position.x,c.m.position.y,c.m.position.z),0.01);
+    if(hit.normal){ c.m.position.set(hit.pos.x,hit.pos.y,hit.pos.z); c.v=0; }
+    c.m.scale.setScalar(Math.max(0,c.life/1.4)); if(c.life<=0) c.m.visible=false;
+  }
+}
+// build the gooey tube: thinner when stretched, with travelling blobs and a corkscrew while firing
+function drawStrand(w,i,size,curl){
+  const at=w.mesh.geometry.getAttribute('position'), tan=new THREE.Vector3(), u=new THREE.Vector3(), v=new THREE.Vector3(), c=new THREE.Vector3();
+  for(let k=0;k<N;k++){
+    const f=k/(N-1);
+    tan.subVectors(w.pts[Math.min(N-1,k+1)],w.pts[Math.max(0,k-1)]).normalize();
+    u.crossVectors(tan,Math.abs(tan.y)<0.9?UP:AXIS_X).normalize(); v.crossVectors(tan,u);
+    const phase=f*26-w.t*34, wig=curl*Math.sin(f*Math.PI);
+    c.copy(w.pts[k]).addScaledVector(u,Math.sin(phase)*wig).addScaledVector(v,Math.cos(phase)*wig);
+    const radius=0.011*size(k)*(1+0.6*Math.pow(Math.max(0,Math.sin(f*19+i*2-performance.now()*0.003)),6));
+    for(let j=0;j<SIDES;j++){
+      const q=j/SIDES*Math.PI*2, x=Math.cos(q)*radius, y=Math.sin(q)*radius;
+      at.setXYZ(k*SIDES+j,c.x+u.x*x+v.x*y,c.y+u.y*x+v.y*y,c.z+u.z*x+v.z*y);
+    }
+  }
+  at.needsUpdate=true; w.mesh.geometry.computeVertexNormals();
 }
 function updateWeb(i,dt,wrist,head){
   const w=strands[i]; if(w.state==='off') return;
@@ -557,7 +632,7 @@ function updateWeb(i,dt,wrist,head){
     const f=Math.min(1,w.t/w.flight);
     w.tip.lerpVectors(wrist,w.end,f);
     if(f>=1){
-      if(!w.hit){ w.state='fall'; w.t=0; }
+      if(!w.hit){ w.rest=wrist.distanceTo(w.end)/(N-1); release(i); return; }
       else {
         w.state='stuck'; w.t=0; attachWeb(me,i,w.hit.point,head); buzz(i);
         const n=w.hit.normal; w.splat.position.copy(w.end).addScaledVector(new THREE.Vector3(n.x,n.y,n.z),0.015);
@@ -568,15 +643,14 @@ function updateWeb(i,dt,wrist,head){
     }
   }
   // splat pops out with a bounce
-  if(w.splat.visible) w.splat.scale.setScalar(w.state==='stuck'?1+Math.sin(w.t*28)*Math.exp(-w.t*9)*0.9:Math.max(0,1-w.t/0.7));
+  if(w.splat.visible) w.splat.scale.setScalar(1+Math.sin(w.t*28)*Math.exp(-w.t*9)*0.9);
 
   // rope simulation (verlet)
-  const a=w.state==='fall'?null:wrist, b=w.state==='fly'?w.tip:w.end;
-  const span=(a||w.pts[0]).distanceTo(b), rope=me.ropes[i];
+  const a=wrist, b=w.state==='fly'?w.tip:w.end;
+  const span=a.distanceTo(b), rope=me.ropes[i];
   let rest=span/(N-1);
   if(w.state==='fly') rest*=1.08;
   if(w.state==='stuck' && rope) rest=Math.max(span,Math.min(rope.len,span*1.25))/(N-1);
-  if(w.state==='fall') rest=(w.rest||rest)*Math.max(0.9,1-dt*3);
   w.rest=rest;
   const step=Math.min(dt,0.025);
   for(let k=0;k<N;k++){
@@ -585,36 +659,20 @@ function updateWeb(i,dt,wrist,head){
   }
   const d=new THREE.Vector3();
   for(let n=0;n<14;n++){
-    if(a) w.pts[0].copy(a);
+    w.pts[0].copy(a);
     w.pts[N-1].copy(b);
     for(let k=0;k<N-1;k++){
       const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
       const l=d.length()||1e-6; if(l<=rest) continue;
       d.multiplyScalar((l-rest)/l);
-      const pinP=k===0&&a, pinQ=k===N-2;
+      const pinP=k===0, pinQ=k===N-2;
       if(!pinP) p.addScaledVector(d,pinQ?1:0.5);
       if(!pinQ) q.addScaledVector(d,pinP?-1:-0.5);
     }
   }
-  if(w.state==='fall' && w.t>0.7){ w.state='off'; w.mesh.visible=false; w.splat.visible=false; return; }
-
-  // build the gooey tube: thinner when stretched, with travelling blobs and a corkscrew while firing
-  const at=w.mesh.geometry.getAttribute('position'), tan=new THREE.Vector3(), u=new THREE.Vector3(), v=new THREE.Vector3(), c=new THREE.Vector3();
-  const fade=w.state==='fall'?1-w.t/0.7:1, curl=w.state==='fly'?0.09*(1-w.t/w.flight):w.state==='stuck'?0.04*Math.exp(-w.t*7):0;
+  const curl=w.state==='fly'?0.09*(1-w.t/w.flight):0.04*Math.exp(-w.t*7);
   const thin=Math.max(0.65,Math.min(1.25,rest*(N-1)/(span||1)));
-  for(let k=0;k<N;k++){
-    const f=k/(N-1);
-    tan.subVectors(w.pts[Math.min(N-1,k+1)],w.pts[Math.max(0,k-1)]).normalize();
-    u.crossVectors(tan,Math.abs(tan.y)<0.9?UP:AXIS_X).normalize(); v.crossVectors(tan,u);
-    const phase=f*26-w.t*34, wig=curl*Math.sin(f*Math.PI);
-    c.copy(w.pts[k]).addScaledVector(u,Math.sin(phase)*wig).addScaledVector(v,Math.cos(phase)*wig);
-    const radius=0.011*thin*fade*(1+0.6*Math.pow(Math.max(0,Math.sin(f*19+i*2-performance.now()*0.003)),6))*(k===N-1&&w.state==='fly'?3:1);
-    for(let j=0;j<SIDES;j++){
-      const q=j/SIDES*Math.PI*2, x=Math.cos(q)*radius, y=Math.sin(q)*radius;
-      at.setXYZ(k*SIDES+j,c.x+u.x*x+v.x*y,c.y+u.y*x+v.y*y,c.z+u.z*x+v.z*y);
-    }
-  }
-  at.needsUpdate=true; w.mesh.geometry.computeVertexNormals();
+  drawStrand(w,i,k=>thin*(k===N-1&&w.state==='fly'?3:1),curl);
 }
 
 // ---------- Input ----------
@@ -646,7 +704,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 15)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 16)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -683,6 +741,7 @@ renderer.setAnimationLoop(time=>{
       const after=camera.position.clone().applyAxisAngle(UP,yaw);
       me.pos.x+=before.x-after.x; me.pos.z+=before.z-after.z;
       me.hands.forEach(h=>{h.anchor=null;h.last=null;}); me.touching=false; turnReady=false;
+      me.ropes.forEach(w=>w&&(w.last=null));
     }
     if(Math.abs(x)<0.3) turnReady=true;
     turn.setFromAxisAngle(UP,yaw);
@@ -747,6 +806,7 @@ renderer.setAnimationLoop(time=>{
     webHeld[i]=webWant[i];
     updateWeb(i,dt,wrist,V(head.x,head.y,head.z));
   });
+  updateFallen(dt);
   wobble(dt,myHead,bodyYaw);
   talk(dt,mine);
   renderer.render(scene,camera);
