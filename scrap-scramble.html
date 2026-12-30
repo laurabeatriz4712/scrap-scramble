@@ -24,7 +24,7 @@ canvas{display:block}
 
 <script id="physics">
 // ---------- Physics (no rendering code, so it can be tested alone) ----------
-const CFG = { gravity:-9.8, handR:0.08, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3 };
+const CFG = { gravity:-9.8, handR:0.08, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5 };
 const V = (x=0,y=0,z=0)=>({x,y,z});
 const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.z);
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -98,13 +98,21 @@ function stepPlayer(P, head, hands, dt){
     P.pos=add(P.pos,m); P.vel=V();
   }
   // keep the head and torso out of walls
+  let grounded=false;
   for(const off of [head, add(head,V(0,-0.45,0))]){
     const at=add(P.pos,off), hit=pushOut(at,CFG.bodyR);
     if(hit.normal){
       P.pos=add(P.pos,sub(hit.pos,at));
       const into=dot(P.vel,hit.normal);
       if(into<0) P.vel=sub(P.vel,mul(hit.normal,into));
+      if(hit.normal.y>0.5) grounded=true;
     }
+  }
+  // on the ground, ease a slide to a gentle stop (jumps through the air are unaffected)
+  if(grounded){
+    const keep=Math.exp(-CFG.friction*dt);
+    P.vel.x*=keep; P.vel.z*=keep;
+    if(Math.hypot(P.vel.x,P.vel.z)<0.02) P.vel.x=P.vel.z=0;
   }
   P.hands.forEach((h,i)=>{ h.last = h.anchor ? {...h.anchor} : add(P.pos,hands[i]); });
   P.hands.forEach(h=>h.air=h.anchor?0:h.air+dt); // only buzz after the hand has really left
@@ -397,14 +405,16 @@ function makeApe(){
   const hands=[-1,1].map(s=>{ const h=makeHand(s); root.add(h); return h; });
   return {root,head,torso,arms,hands};
 }
-// Positions are in world space; yaw turns torso and shoulders. Set hand rotations first.
-function placeApe(r,head,yaw,hands){
-  r.torso.position.set(head.x,head.y-0.4,head.z); r.torso.rotation.y=yaw;
-  r.head.position.set(head.x,head.y,head.z);
+// Positions are in world space. Head, body and shoulders share one rotation. Set hand rotations first.
+function placeApe(r,head,yaw,pitch,hands){
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+  const onBody=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(q).add(head);
+  r.head.position.copy(head); r.head.quaternion.copy(q);
+  r.torso.position.copy(onBody(0,-0.4,0)); r.torso.quaternion.copy(q);
   const c=Math.cos(yaw), n=Math.sin(yaw);
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
-    const shoulder=[head.x+c*0.21*s, head.y-0.29, head.z-n*0.21*s];
+    const at=onBody(0.21*s,-0.29,0), shoulder=[at.x,at.y,at.z];
     const wrist=new THREE.Vector3(0,0,0.085).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
     const elbowSide=[c*0.7*s+n*0.6, -0.35, -n*0.7*s+c*0.6]; // elbows bend out and back
     const p=APE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
@@ -535,11 +545,10 @@ renderer.setAnimationLoop(time=>{
   // draw hands where they are planted, not inside the wall
   const myHands=hands.map((h,i)=>{ const a=me.hands[i].anchor; return a?new THREE.Vector3(a.x,a.y,a.z):base.clone().add(h); });
   mine.hands.forEach((h,i)=>{ h.quaternion.copy(quats[i]||restPose(i,yaw)); h.userData.pose(fingers[i]); });
-  placeApe(mine,myHead,bodyYaw,myHands);
-  // the head in the mirror follows your headset, including nods and tilts
-  if(inVR) mine.head.quaternion.copy(turn).multiply(camera.quaternion);
-  else mine.head.rotation.set(pitch,yaw,0,'YXZ');
-
+  // how far up or down you are looking (limited so the body never flips over)
+  const look=new THREE.Vector3(0,0,-1).applyQuaternion(turn.clone().multiply(camera.quaternion));
+  const lookPitch=inVR?Math.asin(Math.max(-1,Math.min(1,look.y))):pitch;
+  placeApe(mine,myHead,bodyYaw,Math.max(-1.1,Math.min(1.1,lookPitch)),myHands);
   renderer.render(scene,camera);
 });
 </script>
