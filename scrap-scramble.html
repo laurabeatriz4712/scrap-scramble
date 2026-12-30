@@ -17,14 +17,14 @@ canvas{display:block}
 <body>
 <div id="hud"></div>
 <div id="help">
-<b>Headset:</b> push off floors and walls with your hands. Trigger = index finger, grip = middle finger, press A or X = thumb. Right stick = turn.<br>
-<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. Fingers: Z X C (left), J K L (right). H hides this.
+<b>Headset:</b> push off floors and walls with your hands. Trigger = index finger, grip = middle finger, press A or X = thumb. Hold a trigger to web-swing. Right stick = turn.<br>
+<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. Q / E = webs. Fingers: Z X C (left), J K L (right). H hides this.
 </div>
 <button id="vr" disabled>Checking VR…</button>
 
 <script id="physics">
 // ---------- Physics (no rendering code, so it can be tested alone) ----------
-const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5 };
+const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5, reel:2.5, webRange:32, webSpeed:16 };
 const V = (x=0,y=0,z=0)=>({x,y,z});
 const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.z);
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -35,7 +35,11 @@ const BOXES = [
   [0,3,-15.5, 32,6,1],[0,3,15.5, 32,6,1],[-15.5,3,0, 1,6,30],[15.5,3,0, 1,6,30],
   [-5,0.5,-4, 2,1,2],[-5,1.5,-6, 2,3,2],[6,0.75,-3, 3,1.5,3],
   [7,2,6, 1.2,4,1.2],[3,2,8, 1.2,4,1.2],[5,4.2,7, 6,0.4,3],
-  [0,1.4,0, 4.3,2.8,0.2], [-7,1.25,6, 6,2.5,2.5],[-2,0.4,6, 2,0.8,2],[0,1.5,-9, 8,3,1],
+  [0,1.4,0, 4.3,2.8,0.2], 
+  // crane: mast, long arm, counterweight, cab, cable and hook block
+  [12.5,6.25,2, 0.9,12.5,0.9,'crane'], [3.5,12.5,2, 21,0.5,0.6,'crane'], [14.3,11.9,2, 1.6,1.1,1.1,'crane'],
+  [12.5,11.4,3, 1.1,1.1,1.1,'crane'], [-3,10.2,2, 0.1,4.1,0.1,'crane'], [-3,7.9,2, 1.3,0.5,1.3,'crane'],
+  [-7,1.25,6, 6,2.5,2.5],[-2,0.4,6, 2,0.8,2],[0,1.5,-9, 8,3,1],
 ];
 
 // Push a sphere out of every box. Returns the new centre and the surface normal hit (or null).
@@ -69,9 +73,46 @@ function sweep(from,to,r){
   return {pos:to, normal:null};
 }
 
+// First surface hit along a ray (dir must be length 1), or null.
+function raycast(o,d,max){
+  let best=max, hit=null;
+  const oa=[o.x,o.y,o.z], da=[d.x,d.y,d.z];
+  for(const b of BOXES){
+    let t0=0, t1=best, axis=-1;
+    for(let i=0;i<3;i++){
+      const inv=1/(da[i]||1e-9);
+      let a=(b[i]-b[i+3]/2-oa[i])*inv, c=(b[i]+b[i+3]/2-oa[i])*inv;
+      if(a>c) [a,c]=[c,a];
+      if(a>t0){ t0=a; axis=i; }
+      if(c<t1) t1=c;
+    }
+    if(axis>=0 && t0<=t1){ best=t0; const n=[0,0,0]; n[axis]=-Math.sign(da[axis]); hit={point:add(o,mul(d,t0)),normal:V(...n),dist:t0}; }
+  }
+  return hit;
+}
+// Aim help: if the exact ray misses, look a little around it.
+function aim(o,d,max){
+  const direct=raycast(o,d,max); if(direct) return direct;
+  const unit=a=>mul(a,1/(len(a)||1));
+  const side=unit(V(-d.z,0,d.x)), up=V(side.y*d.z-side.z*d.y, side.z*d.x-side.x*d.z, side.x*d.y-side.y*d.x);
+  for(const spread of [0.07,0.14]) for(let k=0;k<8;k++){
+    const a=k*Math.PI/4, h=raycast(o,unit(add(d,add(mul(side,Math.cos(a)*spread),mul(up,Math.sin(a)*spread)))),max);
+    if(h) return h;
+  }
+  return null;
+}
+// Stick a web: set the rope length and give a springy first yank toward it.
+function attachWeb(P,i,anchor,head){
+  const d=sub(anchor,add(P.pos,add(head,V(0,-0.3,0)))), l=len(d)||1, n=mul(d,1/l);
+  P.ropes[i]={anchor, len:Math.max(1.2,l*0.97)};
+  const toward=dot(P.vel,n); if(toward<4) P.vel=add(P.vel,mul(n,4-toward));
+  if(n.y>0.2) P.vel.y=Math.max(P.vel.y,3.5);
+  P.hands.forEach(h=>{h.anchor=null;h.last=null;}); P.touching=false; P.history=[];
+}
+
 function makePlayer(x,y,z){
   return { pos:V(x,y,z), vel:V(), history:[], touching:false,
-    hits:[], hands:[0,1].map(()=>({anchor:null, normal:null, last:null, air:1})) };
+    hits:[], ropes:[null,null], hands:[0,1].map(()=>({anchor:null, normal:null, last:null, air:1})) };
 }
 
 // head and hands are offsets from the player origin, already turned to world directions.
@@ -97,6 +138,18 @@ function stepPlayer(P, head, hands, dt){
     const m=mul(moves.reduce(add,V()),1/moves.length);
     P.pos=add(P.pos,m); P.vel=V();
   }
+  // webs: a rope that can go slack but never stretch, and slowly reels you in
+  for(const w of P.ropes) if(w) w.len=Math.max(1.2,w.len-CFG.reel*dt);
+  for(let k=0;k<3;k++) for(const w of P.ropes){
+    if(!w) continue;
+    const d=sub(add(P.pos,add(head,V(0,-0.3,0))),w.anchor), l=len(d);
+    if(l<=w.len) continue;
+    const n=mul(d,1/l);
+    P.pos=sub(P.pos,mul(n,Math.min(l-w.len,CFG.webSpeed*dt)));
+    const out=dot(P.vel,n), pull=w.len>1.2?-CFG.reel:0;
+    if(out>pull) P.vel=sub(P.vel,mul(n,out-pull));
+  }
+  if(P.ropes[0]||P.ropes[1]){ const sp=len(P.vel); if(sp>CFG.webSpeed) P.vel=mul(P.vel,CFG.webSpeed/sp); }
   // keep the head and torso out of walls
   let grounded=false;
   for(const off of [head, add(head,V(0,-0.45,0))]){
@@ -304,7 +357,7 @@ document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x7fb2d9);
 scene.fog=new THREE.Fog(0x7fb2d9,25,60);
-const camera=new THREE.PerspectiveCamera(80,innerWidth/innerHeight,0.05,100);
+const camera=new THREE.PerspectiveCamera(80,innerWidth/innerHeight,0.05,150);
 const rig=new THREE.Group(); rig.add(camera); scene.add(rig);
 scene.add(new THREE.HemisphereLight(0xffffff,0x554433,1.6));
 const sun=new THREE.DirectionalLight(0xfff2dd,1.4); sun.position.set(5,12,4); scene.add(sun);
@@ -314,9 +367,14 @@ function mesh(geo,material,parent,x=0,y=0,z=0){ const m=new THREE.Mesh(geo,mater
 const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d);
 const palette=[0xb5562f,0x2f7f8a,0xc79a2e,0x6b7a3a,0x8a4f7d];
 BOXES.forEach((b,i)=>{
-  const m=mesh(box(b[3],b[4],b[5]),mat(i===0?0x8d7a62:i<5?0x55606e:palette[i%5]),scene,b[0],b[1],b[2]);
+  const m=mesh(box(b[3],b[4],b[5]),mat(b[6]==='crane'?0xd9482b:i===0?0x8d7a62:i<5?0x55606e:palette[i%5]),scene,b[0],b[1],b[2]);
   m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:0x222222})));
 });
+// crane bracing (decoration only)
+const brace=mat(0x8f2a17);
+for(let y=0.7;y<12;y+=1.2) for(const s of [-1,1]){ const m=mesh(box(0.08,1.45,0.08),brace,scene,12.5,y,2+s*0.47); m.rotation.z=s*0.65; }
+for(let x=-6;x<13;x+=1.2) for(const s of [-1,1]){ const m=mesh(box(0.08,1.3,0.08),brace,scene,x,13.3,2+s*0.2); m.rotation.z=s*(Math.floor((x+6)/1.2)%2?1:-1)*0.75; }
+mesh(box(19,0.15,0.3),brace,scene,3.4,13.85,2);
 const grid=new THREE.GridHelper(30,30,0x5c4f3f,0x6f604d); grid.position.y=0.002; scene.add(grid);
 
 // ---------- Original robot character ----------
@@ -462,6 +520,103 @@ function talk(dt,r){
   const w=0.01/0.47; r.mouth.position.set(jiggle.value.x*w*w,-0.17,-0.101+jiggle.value.z*w*w);
 }
 
+// ---------- Cheese webs ----------
+const N=28, SIDES=6;
+const gooMat=new THREE.MeshStandardMaterial({color:0xffd21f,emissive:0x5a3d00,roughness:0.25});
+function makeStrand(){
+  const pos=new Float32Array(N*SIDES*3), idx=[];
+  for(let i=0;i<N-1;i++) for(let j=0;j<SIDES;j++){
+    const a=i*SIDES+j, b=i*SIDES+(j+1)%SIDES; idx.push(a,b,a+SIDES, b,b+SIDES,a+SIDES);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(pos,3)); geo.setIndex(idx);
+  const m=new THREE.Mesh(geo,gooMat); m.frustumCulled=false; m.visible=false; scene.add(m);
+  const splat=new THREE.Group(); splat.visible=false; scene.add(splat);
+  const ball=new THREE.SphereGeometry(1,10,8);
+  [[0,0,0.11],[0.09,0.03,0.055],[-0.07,0.07,0.05],[-0.05,-0.085,0.06],[0.06,-0.07,0.04]].forEach(([x,y,size])=>{
+    const blob=new THREE.Mesh(ball,gooMat); blob.position.set(x,y,0); blob.scale.set(size,size,size*0.4); splat.add(blob);
+  });
+  return {mesh:m,splat,state:'off',t:0,pts:Array.from({length:N},()=>new THREE.Vector3()),old:Array.from({length:N},()=>new THREE.Vector3()),tip:new THREE.Vector3()};
+}
+const strands=[makeStrand(),makeStrand()], webHeld=[false,false];
+function shoot(i,wrist,dir){
+  const w=strands[i], hit=aim(V(wrist.x,wrist.y,wrist.z),V(dir.x,dir.y,dir.z),CFG.webRange);
+  w.hit=hit; w.state='fly'; w.t=0; w.splat.visible=false; w.mesh.visible=true;
+  w.end=hit?new THREE.Vector3(hit.point.x,hit.point.y,hit.point.z):wrist.clone().addScaledVector(dir,14);
+  w.flight=Math.max(0.06,wrist.distanceTo(w.end)/55);
+  w.pts.forEach((p,k)=>{ p.copy(wrist); w.old[k].copy(wrist); });
+}
+function release(i){
+  me.ropes[i]=null;
+  const w=strands[i]; if(w.state!=='off'){ w.state='fall'; w.t=0; }
+}
+function updateWeb(i,dt,wrist,head){
+  const w=strands[i]; if(w.state==='off') return;
+  w.t+=dt;
+  if(w.state==='fly'){
+    const f=Math.min(1,w.t/w.flight);
+    w.tip.lerpVectors(wrist,w.end,f);
+    if(f>=1){
+      if(!w.hit){ w.state='fall'; w.t=0; }
+      else {
+        w.state='stuck'; w.t=0; attachWeb(me,i,w.hit.point,head); buzz(i);
+        const n=w.hit.normal; w.splat.position.copy(w.end).addScaledVector(new THREE.Vector3(n.x,n.y,n.z),0.015);
+        w.splat.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(n.x,n.y,n.z)); w.splat.visible=true;
+        // twang: send a wave down the line
+        for(let k=1;k<N-1;k++) w.old[k].y+=Math.sin(k/(N-1)*Math.PI*3)*0.07;
+      }
+    }
+  }
+  // splat pops out with a bounce
+  if(w.splat.visible) w.splat.scale.setScalar(w.state==='stuck'?1+Math.sin(w.t*28)*Math.exp(-w.t*9)*0.9:Math.max(0,1-w.t/0.7));
+
+  // rope simulation (verlet)
+  const a=w.state==='fall'?null:wrist, b=w.state==='fly'?w.tip:w.end;
+  const span=(a||w.pts[0]).distanceTo(b), rope=me.ropes[i];
+  let rest=span/(N-1);
+  if(w.state==='fly') rest*=1.08;
+  if(w.state==='stuck' && rope) rest=Math.max(span,Math.min(rope.len,span*1.25))/(N-1);
+  if(w.state==='fall') rest=(w.rest||rest)*Math.max(0.9,1-dt*3);
+  w.rest=rest;
+  const step=Math.min(dt,0.025);
+  for(let k=0;k<N;k++){
+    const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.97, vy=(p.y-o.y)*0.97, vz=(p.z-o.z)*0.97;
+    o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
+  }
+  const d=new THREE.Vector3();
+  for(let n=0;n<14;n++){
+    if(a) w.pts[0].copy(a);
+    w.pts[N-1].copy(b);
+    for(let k=0;k<N-1;k++){
+      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
+      const l=d.length()||1e-6; if(l<=rest) continue;
+      d.multiplyScalar((l-rest)/l);
+      const pinP=k===0&&a, pinQ=k===N-2;
+      if(!pinP) p.addScaledVector(d,pinQ?1:0.5);
+      if(!pinQ) q.addScaledVector(d,pinP?-1:-0.5);
+    }
+  }
+  if(w.state==='fall' && w.t>0.7){ w.state='off'; w.mesh.visible=false; w.splat.visible=false; return; }
+
+  // build the gooey tube: thinner when stretched, with travelling blobs and a corkscrew while firing
+  const at=w.mesh.geometry.getAttribute('position'), tan=new THREE.Vector3(), u=new THREE.Vector3(), v=new THREE.Vector3(), c=new THREE.Vector3();
+  const fade=w.state==='fall'?1-w.t/0.7:1, curl=w.state==='fly'?0.09*(1-w.t/w.flight):w.state==='stuck'?0.04*Math.exp(-w.t*7):0;
+  const thin=Math.max(0.65,Math.min(1.25,rest*(N-1)/(span||1)));
+  for(let k=0;k<N;k++){
+    const f=k/(N-1);
+    tan.subVectors(w.pts[Math.min(N-1,k+1)],w.pts[Math.max(0,k-1)]).normalize();
+    u.crossVectors(tan,Math.abs(tan.y)<0.9?UP:AXIS_X).normalize(); v.crossVectors(tan,u);
+    const phase=f*26-w.t*34, wig=curl*Math.sin(f*Math.PI);
+    c.copy(w.pts[k]).addScaledVector(u,Math.sin(phase)*wig).addScaledVector(v,Math.cos(phase)*wig);
+    const radius=0.011*thin*fade*(1+0.6*Math.pow(Math.max(0,Math.sin(f*19+i*2-performance.now()*0.003)),6))*(k===N-1&&w.state==='fly'?3:1);
+    for(let j=0;j<SIDES;j++){
+      const q=j/SIDES*Math.PI*2, x=Math.cos(q)*radius, y=Math.sin(q)*radius;
+      at.setXYZ(k*SIDES+j,c.x+u.x*x+v.x*y,c.y+u.y*x+v.y*y,c.z+u.z*x+v.z*y);
+    }
+  }
+  at.needsUpdate=true; w.mesh.geometry.computeVertexNormals();
+}
+
 // ---------- Input ----------
 const keys={}; let yaw=0,pitch=-0.3,phase=0,turnReady=true;
 addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='KeyH'){const h=document.getElementById('help'); h.hidden=!h.hidden;} if(e.code==='Space') e.preventDefault(); });
@@ -477,6 +632,11 @@ const grips=[0,1].map(i=>{
   g.addEventListener('disconnected',()=>g.userData.source=null);
   return g;
 });
+const rays=[0,1].map(i=>{
+  const c=renderer.xr.getController(i); rig.add(c);
+  c.addEventListener('connected',e=>c.userData.hand=e.data.handedness);
+  return c;
+});
 const btn=document.getElementById('vr');
 const noVR=err=>{
   let why='no headset found. Connect it (Quest Link or SteamVR) and reload';
@@ -486,7 +646,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 14)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 15)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -509,6 +669,7 @@ renderer.setAnimationLoop(time=>{
   const dt=last===null?0.016:Math.min(0.033,Math.max(0.001,(time-last)/1000)); last=time;
   const inVR=renderer.xr.isPresenting;
   let head, hands=[null,null], quats=[null,null];
+  const webWant=[false,false];
   const turn=new THREE.Quaternion();
   let bodyYaw=yaw;
 
@@ -538,6 +699,7 @@ renderer.setAnimationLoop(time=>{
       if(pad){
         const b=pad.buttons;
         smooth(fingers[i],'index',b[0]?.value||0,dt);
+        const pull=b[0]?.value||0; webWant[i]=webHeld[i]?pull>0.3:pull>0.6;
         smooth(fingers[i],'grip',b[1]?.value||0,dt);
         smooth(fingers[i],'thumb',b[4]?.pressed?1:0,dt);
       }
@@ -552,6 +714,7 @@ renderer.setAnimationLoop(time=>{
     head=new THREE.Vector3(0,1.1,0);
     hands=[0,1].map(i=>{ const h=desktopHand(i,mode,phase); return new THREE.Vector3(h.x,h.y,h.z).applyQuaternion(turn).add(head); });
     camera.position.copy(head); camera.rotation.set(pitch,0,0);
+    webWant[0]=!!keys.KeyQ; webWant[1]=!!keys.KeyE;
     [['KeyX','KeyZ','KeyC'],['KeyJ','KeyK','KeyL']].forEach(([ix,gr,th],i)=>{
       smooth(fingers[i],'index',keys[ix]?1:0,dt); smooth(fingers[i],'grip',keys[gr]?1:0,dt); smooth(fingers[i],'thumb',keys[th]?1:0,dt);
     });
@@ -559,7 +722,7 @@ renderer.setAnimationLoop(time=>{
 
   stepPlayer(me,head,hands,dt);
   me.hits.forEach(buzz);
-  if(me.pos.y<-5){ me.pos=V(0,1,3); me.vel=V(); }
+  if(me.pos.y<-5){ me.pos=V(0,1,3); me.vel=V(); release(0); release(1); }
   rig.position.set(me.pos.x,me.pos.y,me.pos.z); rig.rotation.y=yaw;
 
   const base=new THREE.Vector3(me.pos.x,me.pos.y,me.pos.z);
@@ -572,6 +735,18 @@ renderer.setAnimationLoop(time=>{
   if(inVR) look.setFromQuaternion(turn.clone().multiply(camera.quaternion),'YXZ');
   const limit=(v,max)=>Math.max(-max,Math.min(max,v));
   placeCheese(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
+  // shoot from the wrist when the trigger is pressed, let go when released
+  mine.hands.forEach((h,i)=>{
+    const wrist=new THREE.Vector3(0,0,0.035).applyQuaternion(h.quaternion).add(h.position);
+    if(webWant[i] && !webHeld[i]){
+      const ray=rays.find(c=>c.userData.hand===(i?'right':'left'));
+      const q=turn.clone().multiply(inVR&&ray?ray.quaternion:camera.quaternion);
+      shoot(i,wrist,new THREE.Vector3(0,0,-1).applyQuaternion(q).normalize());
+    }
+    if(!webWant[i] && webHeld[i]) release(i);
+    webHeld[i]=webWant[i];
+    updateWeb(i,dt,wrist,V(head.x,head.y,head.z));
+  });
   wobble(dt,myHead,bodyYaw);
   talk(dt,mine);
   renderer.render(scene,camera);
