@@ -464,7 +464,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 5)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
