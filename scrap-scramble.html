@@ -24,7 +24,7 @@ canvas{display:block}
 
 <script id="physics">
 // ---------- Physics (no rendering code, so it can be tested alone) ----------
-const CFG = { gravity:-9.8, handR:0.08, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5 };
+const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5 };
 const V = (x=0,y=0,z=0)=>({x,y,z});
 const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.z);
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -336,7 +336,7 @@ function model(part,parent,material=cheeseMat){
 }
 // thumb, index and middle finger, each with two joints
 function makeHand(side){
-  const g=new THREE.Group(); g.scale.setScalar(1.12);
+  const g=new THREE.Group(); g.scale.setScalar(0.55);
   model(CHEESE.palm(side),g,stickMat);
   const finger=(x,z,yaw,r)=>{
     const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; g.add(base);
@@ -353,13 +353,27 @@ function makeHand(side){
   };
   return g;
 }
+const jiggle={value:new THREE.Vector3()}, jiggleVel=new THREE.Vector3(), lastHead=new THREE.Vector3();
+cheeseMat.onBeforeCompile=sh=>{
+  sh.uniforms.uJiggle=jiggle;
+  sh.vertexShader='uniform vec3 uJiggle;\n'+sh.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\nfloat w=abs(position.y+0.18)/0.47; transformed.xz+=uJiggle.xz*w*w; transformed.y+=uJiggle.y*w;');
+};
+const BACK=0.1;
+function makeMouth(parent){
+  const g=new THREE.Group(); g.position.set(0,-0.17,-0.121); parent.add(g);
+  const disc=(rx,ry,color,y,z)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color,roughness:0.6})); m.scale.set(rx,ry,0.008); m.position.set(0,y,z); g.add(m); };
+  disc(0.075,0.065,0x1a0505,0,0); disc(0.045,0.024,0xff6f86,-0.032,-0.006);
+  g.visible=false; return g;
+}
 function makeCheese(){
   const root=new THREE.Group();
-  const head=new THREE.Group(); root.add(head); CHEESE.head().forEach(p=>model(p,head));
+  const head=new THREE.Group(); root.add(head); const body=new THREE.Group(); body.position.z=BACK; head.add(body);
+  const meshes=CHEESE.head().map(p=>model(p,body)), lips=meshes[meshes.length-1], mouth=makeMouth(body);
   const torso=new THREE.Group(); root.add(torso); CHEESE.torso().forEach(p=>model(p,torso));
   const arms=[-1,1].map(s=>{ const m=model(CHEESE.arm([0,0,0],[s*0.4,0,0],[0,-1,0]),root,stickMat); m.frustumCulled=false; return m; });
   const hands=[-1,1].map(s=>{ const h=makeHand(s); root.add(h); return h; });
-  return {root,head,torso,arms,hands};
+  return {root,head,torso,arms,hands,lips,mouth};
 }
 // Positions are in world space. Head, body and shoulders share one rotation. Set hand rotations first.
 function placeCheese(r,head,yaw,pitch,roll,hands){
@@ -368,11 +382,19 @@ function placeCheese(r,head,yaw,pitch,roll,hands){
   r.head.position.copy(head); r.head.quaternion.copy(q);
   r.torso.position.copy(onBody(0,-0.4,0)); r.torso.quaternion.copy(q);
   const c=Math.cos(yaw), n=Math.sin(yaw);
+  const inv=q.clone().invert();
+  hands=hands.map(h=>{
+    const p=h.clone().sub(head).applyQuaternion(inv), m=0.07, z=p.z-BACK;
+    const half=0.47*(0.29-p.y)/0.94+m, deep=0.115+m;
+    if(p.y<-0.65-m || p.y>0.29 || Math.abs(p.x)>=half || Math.abs(z)>=deep) return h;
+    if(half-Math.abs(p.x) < deep-Math.abs(z)) p.x=Math.sign(p.x||1)*half; else p.z=BACK+(z>0?deep:-deep);
+    return p.applyQuaternion(q).add(head);
+  });
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
-    const at=onBody(0.235*s,-0.26,0), shoulder=[at.x,at.y,at.z];
-    const wrist=new THREE.Vector3(0,0,0.085).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
-    const elbowSide=[c*0.7*s+n*0.6, -0.35, -n*0.7*s+c*0.6]; // elbows bend out and back
+    const at=onBody(0.235*s,-0.26,BACK), shoulder=[at.x,at.y,at.z];
+    const wrist=new THREE.Vector3(0,0,0.045).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
+    const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the cheese
     const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
     for(const [name,data] of [['position',p.pos],['normal',p.nor]]){
       const at=arm.geometry.getAttribute(name); at.array.set(data); at.needsUpdate=true;
@@ -394,6 +416,60 @@ function buzz(hand){
   renderer.xr.getSession()?.inputSources.forEach(src=>{
     if((src.handedness==='right'?1:0)===hand) src.gamepad?.hapticActuators?.[0]?.pulse(0.45,35);
   });
+}
+
+// ---------- Drips ----------
+const dripMat=new THREE.MeshStandardMaterial({color:0xffc414,roughness:0.35});
+const drips=Array.from({length:40},()=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(0.028,10,8),dripMat); m.visible=false; scene.add(m); return {m,v:0,life:0}; });
+let dripWait=0;
+function wobble(dt,head,yaw){
+  const move=head.clone().sub(lastHead).divideScalar(dt); lastHead.copy(head);
+  if(move.length()>20) move.set(0,0,0);
+  const speed=move.length();
+  // spring: the cheese lags behind your movement, then wobbles back
+  const target=move.clone().multiplyScalar(-0.018).applyAxisAngle(UP,-yaw).clampLength(0,0.11);
+  jiggleVel.addScaledVector(target.sub(jiggle.value),180*dt).multiplyScalar(Math.exp(-6*dt));
+  jiggle.value.addScaledVector(jiggleVel,dt).clampLength(0,0.14);
+  dripWait-=dt;
+  if(speed>3.5 && dripWait<=0){
+    const d=drips.find(d=>d.life<=0);
+    if(d){ d.m.position.set((Math.random()-0.5)*0.8,-0.64,BACK+(Math.random()-0.5)*0.2).applyAxisAngle(UP,yaw).add(head);
+      d.v=0; d.life=2.5; d.m.visible=true; d.m.scale.set(0.8,1.6,0.8); dripWait=0.08; }
+  }
+  for(const d of drips){
+    if(d.life<=0) continue;
+    d.life-=dt; d.v+=CFG.gravity*dt;
+    const next=d.m.position.clone(); next.y+=d.v*dt;
+    const hit=pushOut(V(next.x,next.y,next.z),0.01);
+    if(hit.normal){ d.m.position.set(hit.pos.x,hit.pos.y,hit.pos.z); d.v=0; d.m.scale.set(1.8,0.25,1.8); }
+    else d.m.position.copy(next);
+    if(d.life<=0) d.m.visible=false;
+  }
+}
+
+// ---------- Microphone ----------
+let analyser=null, mouthOpen=0; const wave=new Float32Array(512);
+const micBtn=document.createElement('button');
+micBtn.textContent='Turn on mic';
+micBtn.style.cssText='position:fixed;left:50%;top:132px;transform:translateX(-50%);z-index:2147483647;font-size:18px;padding:12px 22px;border:0;border-radius:8px';
+document.body.append(micBtn);
+micBtn.onclick=async()=>{
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const ctx=new AudioContext(); await ctx.resume();
+    analyser=ctx.createAnalyser(); analyser.fftSize=512; ctx.createMediaStreamSource(stream).connect(analyser);
+    micBtn.textContent='Mic is on';
+  }catch(e){ micBtn.textContent='Mic blocked: '+e.name; }
+};
+function talk(dt,r){
+  let loud=0;
+  if(analyser){ analyser.getFloatTimeDomainData(wave); loud=Math.sqrt(wave.reduce((a,v)=>a+v*v,0)/wave.length); }
+  const want=Math.max(0,Math.min(1,(loud-0.015)*8));
+  mouthOpen+=(want-mouthOpen)*Math.min(1,dt*(want>mouthOpen?30:12));
+  const open=mouthOpen>0.06;
+  r.lips.visible=!open; r.mouth.visible=open;
+  r.mouth.scale.set(0.7+0.5*mouthOpen,0.25+1.15*mouthOpen,1);
+  const w=0.01/0.47; r.mouth.position.set(jiggle.value.x*w*w,-0.17,-0.121+jiggle.value.z*w*w);
 }
 
 // ---------- Input ----------
@@ -420,7 +496,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 7)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 8)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -506,6 +582,8 @@ renderer.setAnimationLoop(time=>{
   if(inVR) look.setFromQuaternion(turn.clone().multiply(camera.quaternion),'YXZ');
   const limit=(v,max)=>Math.max(-max,Math.min(max,v));
   placeCheese(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
+  wobble(dt,myHead,bodyYaw);
+  talk(dt,mine);
   renderer.render(scene,camera);
 });
 </script>
