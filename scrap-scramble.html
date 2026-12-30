@@ -276,7 +276,7 @@ const CHEESE = (() => {
   const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d,s)=>charcoal(d[0]*0.1,f*0.3,s*0.3), 6);
 
   // ----- chunky low-poly arm with one elbow, tapering to the small wrist -----
-  const PROFILE=[0.084,0.08,0.062,0.074,0.033];
+  const PROFILE=[0.084,0.08,0.062,0.074,0.025];
   function arm(a,b,hint){
     const d=[0,1,2].map(k=>b[k]-a[k]), l=Math.hypot(...d)||0.001, u=d.map(v=>v/l);
     const h=hint[0]*u[0]+hint[1]*u[1]+hint[2]*u[2];
@@ -345,7 +345,7 @@ function model(part,parent,material=cheeseMat){
 }
 // thumb, index and middle finger, each with two joints
 function makeHand(side){
-  const g=new THREE.Group(); g.scale.setScalar(0.62);
+  const g=new THREE.Group(); g.scale.setScalar(0.37);
   model(CHEESE.palm(side),g,stickMat);
   const finger=(x,z,yaw,r)=>{
     const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; g.add(base);
@@ -402,7 +402,7 @@ function placeCheese(r,head,yaw,pitch,roll,hands){
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
     const at=onBody(0.145*s,-0.24,BACK), shoulder=[at.x,at.y,at.z];
-    const wrist=new THREE.Vector3(0,0,0.05).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
+    const wrist=new THREE.Vector3(0,0,0.03).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
     const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the cheese
     const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
     for(const [name,data] of [['position',p.pos],['normal',p.nor]]){
@@ -486,7 +486,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 13)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 14)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
