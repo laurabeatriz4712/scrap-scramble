@@ -141,18 +141,16 @@ function desktopHand(i, mode, phase){
 </script>
 
 <script id="model">
-// ---------- Sculpted ape model (plain geometry, no rendering library) ----------
-const APE = (() => {
-  const C = { fur:[0.56,0.27,0.11], furDark:[0.27,0.12,0.06], belly:[0.80,0.55,0.30], skin:[0.76,0.54,0.42],
-    skinDark:[0.45,0.28,0.23], black:[0.07,0.05,0.05], white:[0.97,0.95,0.9], amber:[0.95,0.62,0.08],
-    brass:[0.83,0.64,0.24], lens:[0.25,0.75,0.78], scarf:[0.10,0.50,0.52], strap:[0.14,0.11,0.10] };
+// ---------- Cheese character (plain geometry, no rendering library) ----------
+const CHEESE = (() => {
+  const C = { cheese:[1.0,0.77,0.05], pale:[1.0,0.86,0.24], deep:[0.91,0.60,0.02], hole:[0.80,0.49,0.01], black:[0.085,0.075,0.07] };
   const mix=(a,b,t)=>{ t=Math.max(0,Math.min(1,t)); return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]; };
   const hash=(x,y,z)=>{ const s=Math.sin(x*127.1+y*311.7+z*74.7)*43758.5453; return s-Math.floor(s); };
   const noise=(x,y,z)=>{ const X=Math.floor(x),Y=Math.floor(y),Z=Math.floor(z);
     const f=[x-X,y-Y,z-Z].map(v=>v*v*(3-2*v)), l=(a,b,t)=>a+(b-a)*t, h=(i,j,k)=>hash(X+i,Y+j,Z+k);
     return l(l(l(h(0,0,0),h(1,0,0),f[0]),l(h(0,1,0),h(1,1,0),f[0]),f[1]), l(l(h(0,0,1),h(1,0,1),f[0]),l(h(0,1,1),h(1,1,1),f[0]),f[1]), f[2]); };
-  // soft, streaked fur shading
-  const fur=(x,y,z,base=C.fur)=>{ const n=noise(x*85,y*28,z*85)*0.6+noise(x*28,y*14,z*28)*0.4; return mix(C.furDark,base,0.45+n*0.9); };
+  const cheese=(x,y,z)=>{ const n=noise(x*38,y*38,z*38)*0.65+noise(x*11,y*11,z*11)*0.35; return n<0.5?mix(C.deep,C.cheese,n*2.4-0.2):mix(C.cheese,C.pale,(n-0.55)*2.6); };
+  const charcoal=(x,y,z)=>C.black.map(v=>v*(0.6+noise(x*55,y*55,z*55)*0.9));
 
   // signed distance shapes
   const ell=(x,y,z,c,r)=>{ const a=(x-c[0])/r[0],b=(y-c[1])/r[1],d=(z-c[2])/r[2]; const k0=Math.hypot(a,b,d), k1=Math.hypot(a/r[0],b/r[1],d/r[2]); return k1?k0*(k0-1)/k1:-Math.min(...r); };
@@ -228,100 +226,57 @@ const APE = (() => {
   const line=(a,b,n)=>Array.from({length:n},(_,i)=>a.map((v,k)=>v+(b[k]-v)*i/(n-1)));
   const bezier=(a,c,b,n)=>Array.from({length:n},(_,i)=>{const t=i/(n-1),u=1-t;return a.map((v,k)=>u*u*v+2*u*t*c[k]+t*t*b[k]);});
 
-  // ----- head (faces -z, origin at the player's eyes) -----
+  // ----- the whole wedge body (faces -z, origin at the player's eyes) -----
+  const TOP=0.29, BASE=-0.65, HALF=0.47, DEPTH=0.115;
+  const widthAt=y=>HALF*(TOP-y)/(TOP-BASE);
+  // [x, y, z, radius]: holes on the front, back, both sides and underneath
+  const side=(s,y,z,r)=>[s*(widthAt(y)+r*0.35),y,z,r];
+  const HOLES=[
+    [-0.25,-0.54,-0.14,0.07],[0.24,-0.42,-0.138,0.062],[0.1,-0.57,-0.13,0.033],[-0.09,-0.37,-0.133,0.034],[0.005,0.17,-0.132,0.024],
+    [-0.19,-0.5,0.14,0.068],[0.17,-0.53,0.138,0.058],[0.19,-0.3,0.134,0.045],[-0.07,-0.17,0.137,0.055],[0.05,0.04,0.132,0.033],[-0.01,-0.38,0.13,0.028],
+    side(-1,-0.12,0.01,0.045),side(-1,-0.45,-0.02,0.058),side(1,-0.04,-0.01,0.036),side(1,-0.36,0.025,0.055),side(1,-0.55,-0.03,0.035),
+    [-0.2,-0.685,0,0.06],[0.15,-0.68,0.02,0.05]];
   function head(){
-    const skull=(x,y,z)=>{
-      const ax=Math.abs(x);
-      let d=ell(x,y,z,[0,0.025,0.02],[0.175,0.165,0.165]);
-      d=smin(d,ell(x,y,z,[0,-0.085,-0.035],[0.14,0.095,0.125]),0.06);
-      d=smin(d,cap(ax,y,z,[0,0.072,-0.128],[0.105,0.058,-0.11],0.036,0.03),0.04);
-      d=smin(d,ell(x,y,z,[0,-0.078,-0.135],[0.103,0.078,0.082]),0.035);
-      d=smin(d,ell(x,y,z,[0,-0.033,-0.19],[0.038,0.027,0.028]),0.02);
-      d=smin(d,cap(x,y,z,[0,0.165,-0.04],[0,0.245,0.05],0.042,0.004),0.05);
-      d=smin(d,cap(x,y,z,[0,0.16,0.04],[0,0.19,0.145],0.035,0.003),0.05);
-      const ear=ell(ax,y,z,[0.19,0.005,0.015],[0.052,0.068,0.034]);
-      d=smin(d,Math.max(ear,-ell(ax,y,z,[0.198,0.005,-0.022],[0.03,0.044,0.022])),0.025);
-      return Math.max(d,-ell(ax,y,z,[0.062,0.015,-0.17],[0.043,0.037,0.045])); // eye sockets
+    const slope=Math.hypot(TOP-BASE,HALF), nx=(TOP-BASE)/slope, ny=HALF/slope, R=0.022;
+    const wedge=(x,y,z)=>{
+      const tri=Math.max(Math.abs(x)*nx+(y-TOP)*ny, BASE-y)+R, dz=Math.abs(z)-DEPTH+R;
+      let d=Math.min(Math.max(tri,dz),0)+Math.hypot(Math.max(tri,0),Math.max(dz,0))-R;
+      for(const h of HOLES) d=Math.max(d,h[3]-Math.hypot(x-h[0],y-h[1],z-h[2]));
+      return d;
     };
     const color=(x,y,z)=>{
-      const ax=Math.abs(x); let c=fur(x,y,z);
-      const face=Math.min(ell(x,y,z,[0,-0.078,-0.14],[0.12,0.095,0.1]), ell(ax,y,z,[0.058,0.012,-0.14],[0.07,0.062,0.07]));
-      c=mix(c,C.skin,(0.006-face)*90);
-      if(ax>0.165 && z<0.0 && Math.hypot(ax-0.195,y)<0.045) c=C.skinDark;
-      if(Math.hypot(ax-0.062,(y-0.015)*1.1,z+0.15)<0.047) c=C.skinDark;
+      let c=cheese(x,y,z);
+      for(const h of HOLES){ const d=Math.hypot(x-h[0],y-h[1],z-h[2])-h[3]; if(d<0.006) c=mix(C.hole,c,d/0.006); }
       return c;
     };
-    const parts=[sculpt(skull,color,[-0.25,-0.2,-0.23],[0.25,0.27,0.2],0.0085)];
-    // crisp nostrils and smirk, laid onto the sculpted muzzle
-    const front=(x,y)=>{ let z=-0.3; while(z<0 && skull(x,y,z)>0) z+=0.001; return z; };
-    for(const s of [-1,1]){ const x=s*0.017, y=-0.034; parts.push(tube(line([x-s*0.004,y-0.004,front(x-s*0.004,y-0.004)],[x+s*0.005,y+0.004,front(x+s*0.005,y+0.004)],4),()=>0.0055,()=>C.black,8)); }
-    parts.push(tube(Array.from({length:17},(_,i)=>{ const x=-0.055+i*0.11/16, y=-0.108+x*x*2.2+x*0.12; return [x,y,front(x,y)]; }), t=>0.002+0.0028*Math.sin(t*Math.PI), ()=>C.black, 8));
-    for(const s of [-1,1]){
-      const e=[s*0.061,0.013,-0.138];
-      parts.push(sculpt((x,y,z)=>Math.hypot(x-e[0],y-e[1],z-e[2])-0.035, (x,y,z)=>{
-        const u=x-e[0]+s*0.004, v=y-e[1], r=Math.hypot(u,v);
-        if(z>e[2]) return C.white;
-        if(Math.hypot(u+0.007,v-0.009)<0.005) return C.white;
-        return r<0.011?C.black:r<0.022?C.amber:r<0.0245?C.furDark:C.white;
-      }, e.map(v=>v-0.042), e.map(v=>v+0.042), 0.0035));
-      // eyebrows
-      parts.push(tube(bezier([s*0.02,0.063,-0.168],[s*0.065,0.092,-0.172],[s*0.112,0.07,-0.142],10), t=>0.011-0.006*t, ()=>C.furDark, 8));
-      // goggles pushed up on the forehead
-      const c=[s*0.062,0.135,-0.137], ring=Array.from({length:21},(_,i)=>{const a=i/20*Math.PI*2; return [c[0]+Math.cos(a)*0.043,c[1]+Math.sin(a)*0.035,c[2]+Math.sin(a)*0.024];});
-      parts.push(tube(ring,()=>0.011,()=>C.brass,10));
-      parts.push(sculpt((x,y,z)=>ell(x,y-(z-c[2])*0.0,z,c,[0.04,0.033,0.022]), (x,y)=>Math.hypot(x-c[0]+0.014,y-c[1]-0.01)<0.008?C.white:C.lens, c.map(v=>v-0.05), c.map(v=>v+0.05), 0.006));
-      parts.push(tube(bezier([s*0.1,0.135,-0.13],[s*0.205,0.13,-0.06],[s*0.18,0.09,0.07],10),()=>0.012,()=>C.strap,8));
-    }
-    parts.push(tube(bezier([-0.02,0.137,-0.155],[0,0.15,-0.165],[0.02,0.137,-0.155],6),()=>0.007,()=>C.brass,8));
-    parts.push(tube(bezier([-0.18,0.09,0.07],[0,0.04,0.3],[0.18,0.09,0.07],14),()=>0.012,()=>C.strap,8));
+    const parts=[sculpt(wedge,color,[-0.51,-0.69,-0.14],[0.51,0.33,0.14],0.0095)];
+    const ink=()=>[0.05,0.04,0.035], front=-DEPTH-0.004;
+    for(const s of [-1,1]) parts.push(tube(line([s*0.058,0.028,front],[s*0.058,-0.047,front],5),()=>0.0155,ink,10));
+    parts.push(tube(line([-0.07,-0.17,front],[0.07,-0.17,front],6),()=>0.0145,ink,10));
     return parts;
   }
+  const torso=()=>[]; // the wedge is head and body in one
 
-  // ----- torso (origin 0.4 below the eyes) -----
-  function torso(){
-    const body=(x,y,z)=>{
-      const ax=Math.abs(x);
-      let d=ell(x,y,z,[0,0.07,0.01],[0.215,0.15,0.15]);
-      d=smin(d,ell(ax,y,z,[0.085,0.095,-0.075],[0.1,0.075,0.07]),0.04);
-      d=smin(d,ell(ax,y,z,[0.185,0.12,0.015],[0.095,0.085,0.095]),0.07);
-      d=smin(d,ell(x,y,z,[0,-0.085,0],[0.145,0.15,0.125]),0.08);
-      d=smin(d,ell(x,y,z,[0,-0.19,0.02],[0.125,0.095,0.11]),0.05);
-      return smin(d,cap(x,y,z,[0,0.15,0.02],[0,0.29,0.01],0.085,0.07),0.05);
-    };
-    const color=(x,y,z)=>{
-      const patch=ell(x,y,z,[0,-0.02,-0.14],[0.125,0.21,0.11]);
-      return mix(fur(x,y,z),fur(x,y,z,C.belly),(0.008-patch)*55);
-    };
-    const parts=[sculpt(body,color,[-0.31,-0.31,-0.19],[0.31,0.37,0.19],0.012)];
-    const collar=Array.from({length:33},(_,i)=>{const a=i/32*Math.PI*2; return [Math.sin(a)*0.11,0.19-Math.cos(a)*0.03,-Math.cos(a)*0.108+0.012];});
-    parts.push(tube(collar,()=>0.029,(f,d,s)=>mix(C.scarf,C.black,noise(f*60,s*9,1)*0.25),12));
-    for(const s of [-1,1]) parts.push(tube(bezier([s*0.012,0.155,-0.125],[s*0.05,0.09,-0.19],[s*0.075,0.0,-0.165],12),t=>0.022-0.012*t,()=>C.scarf,10));
-    const tail=bezier([0,-0.2,0.09],[0,-0.3,0.3],[0,-0.1,0.31],14).concat(bezier([0,-0.1,0.31],[0,0.02,0.31],[0,-0.03,0.23],10).slice(1));
-    parts.push(tube(tail,t=>0.038-0.024*t,(f,d)=>fur(d[0]*0.05,f,d[2]*0.05),12));
-    return parts;
-  }
-
-  // ----- hands (fingers point -z, palm faces -y) -----
+  // ----- angular hands (fingers point -z, palm faces -y) -----
   function palm(side){
     const d=(x,y,z)=>{
-      let v=ell(x,y,z,[0,0,-0.008],[0.064,0.034,0.066]);
-      v=smin(v,ell(x,y,z,[-side*0.035,-0.008,0.015],[0.034,0.028,0.042]),0.025);
-      return smin(v,cap(x,y,z,[0,0,0.02],[0,0,0.085],0.038,0.036),0.03);
+      let v=ell(x,y,z,[0,0,-0.008],[0.062,0.034,0.066]);
+      v=smin(v,ell(x,y,z,[-side*0.034,-0.006,0.012],[0.032,0.027,0.042]),0.025);
+      return smin(v,cap(x,y,z,[0,0,0.02],[0,0,0.082],0.034,0.028),0.025);
     };
-    return sculpt(d,(x,y,z)=>mix(fur(x,y,z),C.skinDark,(0.006-y)*110*(z<0.045?1:0)),[-0.09,-0.055,-0.09],[0.09,0.055,0.135],0.0065);
+    return sculpt(d,charcoal,[-0.09,-0.055,-0.09],[0.09,0.055,0.125],0.016);
   }
-  const segment=(len,r0,r1,tip)=>tube(line([0,0,0],[0,0,-len],6), t=>r0+(r1-r0)*t, (f,d)=>(tip&&f>0.6)||d[1]<-0.3?C.skin:C.skinDark, 12);
+  const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d,s)=>charcoal(d[0]*0.1,f*0.3,s*0.3), 6);
 
-  // ----- arm from shoulder to wrist, with a bending elbow -----
-  const PROFILE=[0.078,0.071,0.052,0.066,0.038];
+  // ----- thin stick arm with one elbow -----
   function arm(a,b,hint){
     const d=[0,1,2].map(k=>b[k]-a[k]), l=Math.hypot(...d)||0.001, u=d.map(v=>v/l);
     const h=hint[0]*u[0]+hint[1]*u[1]+hint[2]*u[2];
     let p=hint.map((v,k)=>v-u[k]*h); const pl=Math.hypot(...p)||1; p=p.map(v=>v/pl);
     const bend=Math.sqrt(Math.max(0,0.31*0.31-(l/2)*(l/2)));
-    const elbow=[0,1,2].map(k=>(a[k]+b[k])/2+p[k]*bend*1.6);
-    return tube(bezier(a,elbow,b,22), t=>{ const s=Math.min(3.999,t*4), i=Math.floor(s), f=(1-Math.cos((s-i)*Math.PI))/2; return PROFILE[i]+(PROFILE[i+1]-PROFILE[i])*f; },
-      (f,d,s)=>fur(Math.cos(s*6.283)*0.06, f*0.7, Math.sin(s*6.283)*0.06), 16);
+    const elbow=[0,1,2].map(k=>(a[k]+b[k])/2+p[k]*bend*0.9);
+    const path=line(a,elbow,6).concat(line(elbow,b,6).slice(1));
+    return tube(path, t=>Math.abs(t-0.5)<0.01?0.033:0.028-0.004*t, (f,d,s)=>charcoal(s*0.3,f*0.5,0), 6);
   }
   return {head,torso,palm,segment,arm};
 })();
@@ -366,47 +321,48 @@ function gripPose(i){
   const fit=new THREE.Matrix4().makeBasis(new THREE.Vector3(0,0,s),new THREE.Vector3(s,0,0),new THREE.Vector3(0,1,0));
   return new THREE.Quaternion().setFromAxisAngle(AXIS_X,0.6).multiply(new THREE.Quaternion().setFromRotationMatrix(fit));
 }
-// ---------- Sculpted ape ----------
+// ---------- Cheese character ----------
 const toLinear=c=>c.map(v=>Math.pow(v,2.2));
-const furMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.82});
-function model(part,parent){
+const cheeseMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.6});
+const stickMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.7,flatShading:true});
+function model(part,parent,material=cheeseMat){
   const g=new THREE.BufferGeometry(), col=[];
   for(let i=0;i<part.col.length;i+=3) col.push(...toLinear(part.col.slice(i,i+3)));
   g.setAttribute('position',new THREE.Float32BufferAttribute(part.pos,3));
   g.setAttribute('normal',new THREE.Float32BufferAttribute(part.nor,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
   g.setIndex(part.idx);
-  const m=new THREE.Mesh(g,furMat); parent.add(m); return m;
+  const m=new THREE.Mesh(g,material); parent.add(m); return m;
 }
 // thumb, index and middle finger, each with two joints
 function makeHand(side){
   const g=new THREE.Group(); g.scale.setScalar(1.12);
-  model(APE.palm(side),g);
+  model(CHEESE.palm(side),g,stickMat);
   const finger=(x,z,yaw,r)=>{
     const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; g.add(base);
-    const a=new THREE.Group(); base.add(a); model(APE.segment(0.068,r,r*0.9),a);
-    const b=new THREE.Group(); b.position.z=-0.068; a.add(b); model(APE.segment(0.05,r*0.9,r*0.74,true),b);
+    const a=new THREE.Group(); base.add(a); model(CHEESE.segment(0.075,r,r*0.9),a,stickMat);
+    const b=new THREE.Group(); b.position.z=-0.075; a.add(b); model(CHEESE.segment(0.056,r*0.9,r*0.75),b,stickMat);
     return [a,b];
   };
-  const thumb=finger(-side*0.052,0.012,side*0.8,0.022);
-  const index=finger(-side*0.031,-0.058,side*0.05,0.02);
-  const middle=finger(side*0.031,-0.058,-side*0.05,0.02);
+  const thumb=finger(-side*0.05,0.012,side*0.9,0.022);
+  const index=finger(-side*0.031,-0.056,side*0.1,0.0205);
+  const middle=finger(side*0.031,-0.056,-side*0.1,0.0205);
   g.userData.pose=(f)=>{ // f = {index, grip, thumb}, each 0..1
     const curl=([a,b],v)=>{ a.rotation.x=-v*1.2; b.rotation.x=-v*1.4; };
     curl(thumb,f.thumb*0.7); curl(index,f.index); curl(middle,f.grip);
   };
   return g;
 }
-function makeApe(){
+function makeCheese(){
   const root=new THREE.Group();
-  const head=new THREE.Group(); root.add(head); APE.head().forEach(p=>model(p,head));
-  const torso=new THREE.Group(); root.add(torso); APE.torso().forEach(p=>model(p,torso));
-  const arms=[-1,1].map(s=>{ const m=model(APE.arm([0,0,0],[s*0.4,0,0],[0,-1,0]),root); m.frustumCulled=false; return m; });
+  const head=new THREE.Group(); root.add(head); CHEESE.head().forEach(p=>model(p,head));
+  const torso=new THREE.Group(); root.add(torso); CHEESE.torso().forEach(p=>model(p,torso));
+  const arms=[-1,1].map(s=>{ const m=model(CHEESE.arm([0,0,0],[s*0.4,0,0],[0,-1,0]),root,stickMat); m.frustumCulled=false; return m; });
   const hands=[-1,1].map(s=>{ const h=makeHand(s); root.add(h); return h; });
   return {root,head,torso,arms,hands};
 }
 // Positions are in world space. Head, body and shoulders share one rotation. Set hand rotations first.
-function placeApe(r,head,yaw,pitch,roll,hands){
+function placeCheese(r,head,yaw,pitch,roll,hands){
   const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,roll,'YXZ'));
   const onBody=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(q).add(head);
   r.head.position.copy(head); r.head.quaternion.copy(q);
@@ -414,10 +370,10 @@ function placeApe(r,head,yaw,pitch,roll,hands){
   const c=Math.cos(yaw), n=Math.sin(yaw);
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
-    const at=onBody(0.21*s,-0.29,0), shoulder=[at.x,at.y,at.z];
+    const at=onBody(0.235*s,-0.26,0), shoulder=[at.x,at.y,at.z];
     const wrist=new THREE.Vector3(0,0,0.085).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
     const elbowSide=[c*0.7*s+n*0.6, -0.35, -n*0.7*s+c*0.6]; // elbows bend out and back
-    const p=APE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
+    const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
     for(const [name,data] of [['position',p.pos],['normal',p.nor]]){
       const at=arm.geometry.getAttribute(name); at.array.set(data); at.needsUpdate=true;
     }
@@ -427,7 +383,7 @@ function placeApe(r,head,yaw,pitch,roll,hands){
 
 // ---------- Player ----------
 const me=makePlayer(0,0,3);
-const mine=makeApe(); scene.add(mine.root);
+const mine=makeCheese(); scene.add(mine.root);
 // your head and body are on layer 3: the mirror sees them, your own eyes do not
 const MIRROR_ONLY=3;
 [mine.head,mine.torso].forEach(part=>part.traverse(o=>o.layers.set(MIRROR_ONLY)));
@@ -464,7 +420,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 6)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 7)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -549,7 +505,7 @@ renderer.setAnimationLoop(time=>{
   const look=new THREE.Euler(pitch,yaw,0,'YXZ');
   if(inVR) look.setFromQuaternion(turn.clone().multiply(camera.quaternion),'YXZ');
   const limit=(v,max)=>Math.max(-max,Math.min(max,v));
-  placeApe(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
+  placeCheese(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
   renderer.render(scene,camera);
 });
 </script>
