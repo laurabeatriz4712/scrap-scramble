@@ -406,8 +406,8 @@ function makeApe(){
   return {root,head,torso,arms,hands};
 }
 // Positions are in world space. Head, body and shoulders share one rotation. Set hand rotations first.
-function placeApe(r,head,yaw,pitch,hands){
-  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+function placeApe(r,head,yaw,pitch,roll,hands){
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,roll,'YXZ'));
   const onBody=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(q).add(head);
   r.head.position.copy(head); r.head.quaternion.copy(q);
   r.torso.position.copy(onBody(0,-0.4,0)); r.torso.quaternion.copy(q);
@@ -464,7 +464,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 5)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 6)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -545,10 +545,11 @@ renderer.setAnimationLoop(time=>{
   // draw hands where they are planted, not inside the wall
   const myHands=hands.map((h,i)=>{ const a=me.hands[i].anchor; return a?new THREE.Vector3(a.x,a.y,a.z):base.clone().add(h); });
   mine.hands.forEach((h,i)=>{ h.quaternion.copy(quats[i]||restPose(i,yaw)); h.userData.pose(fingers[i]); });
-  // how far up or down you are looking (limited so the body never flips over)
-  const look=new THREE.Vector3(0,0,-1).applyQuaternion(turn.clone().multiply(camera.quaternion));
-  const lookPitch=inVR?Math.asin(Math.max(-1,Math.min(1,look.y))):pitch;
-  placeApe(mine,myHead,bodyYaw,Math.max(-1.1,Math.min(1.1,lookPitch)),myHands);
+  // the body copies your headset: turn, look up or down, and tilt sideways (limited so it never flips)
+  const look=new THREE.Euler(pitch,yaw,0,'YXZ');
+  if(inVR) look.setFromQuaternion(turn.clone().multiply(camera.quaternion),'YXZ');
+  const limit=(v,max)=>Math.max(-max,Math.min(max,v));
+  placeApe(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
   renderer.render(scene,camera);
 });
 </script>
