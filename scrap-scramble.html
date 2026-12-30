@@ -556,7 +556,7 @@ const strands=[makeStrand(),makeStrand()], webHeld=[false,false];
 function shoot(i,wrist,dir){
   const w=strands[i], hit=aim(V(wrist.x,wrist.y,wrist.z),V(dir.x,dir.y,dir.z),CFG.webRange);
   w.hit=hit; w.state='fly'; w.t=0; w.splat.visible=false; w.mesh.visible=true;
-  w.end=hit?new THREE.Vector3(hit.point.x,hit.point.y,hit.point.z):wrist.clone().addScaledVector(dir,14);
+  w.end=hit?new THREE.Vector3(hit.point.x,hit.point.y,hit.point.z):wrist.clone().addScaledVector(dir,7);
   w.flight=Math.max(0.06,wrist.distanceTo(w.end)/55);
   w.pts.forEach((p,k)=>{ p.copy(wrist); w.old[k].copy(wrist); });
 }
@@ -567,6 +567,8 @@ let nextCrumb=0;
 function release(i){
   me.ropes[i]=null;
   const w=strands[i]; if(w.state==='off') return;
+  // a missed web simply disappears when you let go
+  if(!w.hit){ w.state='off'; w.mesh.visible=false; return; }
   w.t=0; w.state='fall'; w.dieAt=Array.from({length:N},()=>1.2+Math.random()*3.3); w.gone=new Array(N).fill(false); w.drop=0;
   fallen.push(w); strands[i]=makeStrand();
 }
@@ -625,14 +627,37 @@ function drawStrand(w,i,size,curl){
   }
   at.needsUpdate=true; w.mesh.geometry.computeVertexNormals();
 }
+// A missed web stays on your wrist and hangs, draping over whatever is below.
+function updateLimp(w,i,dt,wrist){
+  const step=Math.min(dt,0.025), d=new THREE.Vector3();
+  for(let k=1;k<N;k++){
+    const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.97, vy=(p.y-o.y)*0.97, vz=(p.z-o.z)*0.97;
+    o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
+  }
+  for(let n=0;n<14;n++){
+    w.pts[0].copy(wrist);
+    for(let k=0;k<N-1;k++){
+      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
+      const l=d.length()||1e-6; if(l<=w.rest) continue;
+      d.multiplyScalar((l-w.rest)/l);
+      if(k===0) q.sub(d); else { p.addScaledVector(d,0.5); q.addScaledVector(d,-0.5); }
+    }
+  }
+  for(let k=1;k<N;k++){
+    const p=w.pts[k], hit=pushOut(V(p.x,p.y,p.z),0.012);
+    if(hit.normal){ p.set(hit.pos.x,hit.pos.y,hit.pos.z); w.old[k].lerp(p,0.5); }
+  }
+  drawStrand(w,i,()=>1,0);
+}
 function updateWeb(i,dt,wrist,head){
   const w=strands[i]; if(w.state==='off') return;
   w.t+=dt;
+  if(w.state==='limp') return updateLimp(w,i,dt,wrist);
   if(w.state==='fly'){
     const f=Math.min(1,w.t/w.flight);
     w.tip.lerpVectors(wrist,w.end,f);
     if(f>=1){
-      if(!w.hit){ w.rest=wrist.distanceTo(w.end)/(N-1); release(i); return; }
+      if(!w.hit){ w.state='limp'; w.t=0; w.rest=wrist.distanceTo(w.tip)/(N-1); }
       else {
         w.state='stuck'; w.t=0; attachWeb(me,i,w.hit.point,head); buzz(i);
         const n=w.hit.normal; w.splat.position.copy(w.end).addScaledVector(new THREE.Vector3(n.x,n.y,n.z),0.015);
@@ -642,6 +667,7 @@ function updateWeb(i,dt,wrist,head){
       }
     }
   }
+  if(w.state==='limp') return;
   // splat pops out with a bounce
   if(w.splat.visible) w.splat.scale.setScalar(1+Math.sin(w.t*28)*Math.exp(-w.t*9)*0.9);
 
@@ -704,7 +730,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 16)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 17)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
