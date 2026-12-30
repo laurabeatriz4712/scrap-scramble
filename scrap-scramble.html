@@ -345,7 +345,7 @@ function model(part,parent,material=cheeseMat){
 }
 // thumb, index and middle finger, each with two joints
 function makeHand(side){
-  const g=new THREE.Group(); g.scale.setScalar(0.75);
+  const g=new THREE.Group(); g.scale.setScalar(0.62);
   model(CHEESE.palm(side),g,stickMat);
   const finger=(x,z,yaw,r)=>{
     const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; g.add(base);
@@ -402,7 +402,7 @@ function placeCheese(r,head,yaw,pitch,roll,hands){
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
     const at=onBody(0.145*s,-0.24,BACK), shoulder=[at.x,at.y,at.z];
-    const wrist=new THREE.Vector3(0,0,0.06).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
+    const wrist=new THREE.Vector3(0,0,0.05).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
     const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the cheese
     const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
     for(const [name,data] of [['position',p.pos],['normal',p.nor]]){
@@ -486,7 +486,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 12)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 13)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
