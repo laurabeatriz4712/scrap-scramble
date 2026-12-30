@@ -226,20 +226,19 @@ const CHEESE = (() => {
   const line=(a,b,n)=>Array.from({length:n},(_,i)=>a.map((v,k)=>v+(b[k]-v)*i/(n-1)));
   const bezier=(a,c,b,n)=>Array.from({length:n},(_,i)=>{const t=i/(n-1),u=1-t;return a.map((v,k)=>u*u*v+2*u*t*c[k]+t*t*b[k]);});
 
-  // ----- the whole wedge body (faces -z, origin at the player's eyes) -----
-  const TOP=0.29, BASE=-0.65, HALF=0.47, DEPTH=0.115;
-  const widthAt=y=>HALF*(TOP-y)/(TOP-BASE);
-  // [x, y, z, radius]: holes on the front, back, both sides and underneath
-  const side=(s,y,z,r)=>[s*(widthAt(y)+r*0.35),y,z,r];
+  // ----- pizza slice body, tip down (faces -z, origin at the player's eyes) -----
+  const TOP=0.19, BASE=-0.65, HALF=0.36, DEPTH=0.095;
+  const widthAt=y=>HALF*(y-BASE)/(TOP-BASE);
+  // [x, y, z, radius]
+  const side=(s,y,z,r)=>[s*(widthAt(y)+r*0.45),y,z,r];
   const HOLES=[
-    [-0.25,-0.54,-0.14,0.07],[0.24,-0.42,-0.138,0.062],[0.1,-0.57,-0.13,0.033],[-0.09,-0.37,-0.133,0.034],[0.005,0.17,-0.132,0.024],
-    [-0.19,-0.5,0.14,0.068],[0.17,-0.53,0.138,0.058],[0.19,-0.3,0.134,0.045],[-0.07,-0.17,0.137,0.055],[0.05,0.04,0.132,0.033],[-0.01,-0.38,0.13,0.028],
-    side(-1,-0.12,0.01,0.045),side(-1,-0.45,-0.02,0.058),side(1,-0.04,-0.01,0.036),side(1,-0.36,0.025,0.055),side(1,-0.55,-0.03,0.035),
-    [-0.2,-0.685,0,0.06],[0.15,-0.68,0.02,0.05]];
+    [-0.19,0.035,-0.118,0.043],[-0.14,0.125,-0.113,0.022],[0.1,-0.27,-0.115,0.033],[-0.07,-0.32,-0.112,0.024],[0.02,-0.46,-0.112,0.028],[0.17,0.1,-0.11,0.025],
+    [-0.13,0.06,0.118,0.05],[0.14,0.02,0.115,0.04],[0.02,-0.14,0.117,0.046],[-0.08,-0.29,0.11,0.028],[0.07,-0.4,0.112,0.03],[0,0.11,0.11,0.025],[-0.01,-0.53,0.108,0.022],
+    side(-1,-0.08,0,0.04),side(-1,-0.36,0.01,0.032),side(1,-0.17,-0.01,0.042),side(1,-0.44,0,0.028)];
   function head(){
     const slope=Math.hypot(TOP-BASE,HALF), nx=(TOP-BASE)/slope, ny=HALF/slope, R=0.022;
-    const wedge=(x,y,z)=>{
-      const tri=Math.max(Math.abs(x)*nx+(y-TOP)*ny, BASE-y)+R, dz=Math.abs(z)-DEPTH+R;
+    const slice=(x,y,z)=>{
+      const tri=Math.max(Math.abs(x)*nx-(y-BASE)*ny, y-TOP)+R, dz=Math.abs(z)-DEPTH+R;
       let d=Math.min(Math.max(tri,dz),0)+Math.hypot(Math.max(tri,0),Math.max(dz,0))-R;
       for(const h of HOLES) d=Math.max(d,h[3]-Math.hypot(x-h[0],y-h[1],z-h[2]));
       return d;
@@ -249,10 +248,16 @@ const CHEESE = (() => {
       for(const h of HOLES){ const d=Math.hypot(x-h[0],y-h[1],z-h[2])-h[3]; if(d<0.006) c=mix(C.hole,c,d/0.006); }
       return c;
     };
-    const parts=[sculpt(wedge,color,[-0.51,-0.69,-0.14],[0.51,0.33,0.14],0.0095)];
-    const ink=()=>[0.05,0.04,0.035], front=-DEPTH-0.004;
-    for(const s of [-1,1]) parts.push(tube(line([s*0.058,0.028,front],[s*0.058,-0.047,front],5),()=>0.0155,ink,10));
-    parts.push(tube(line([-0.07,-0.17,front],[0.07,-0.17,front],6),()=>0.0145,ink,10));
+    const parts=[sculpt(slice,color,[-0.4,-0.68,-0.12],[0.4,0.22,0.12],0.009)];
+    const crust=(x,y,z)=>cap(x,y-x*x*-0.18,z*0.82,[-0.355,0.232,0],[0.355,0.232,0],0.078)+(noise(x*28,y*28,z*28)-0.5)*0.012;
+    const toast=(x,y,z)=>{ const n=noise(x*30,y*30,z*30)*0.6+noise(x*10,y*10,z*10)*0.4; return n<0.5?mix([0.55,0.27,0.03],[0.80,0.47,0.06],n*2.2):mix([0.80,0.47,0.06],[0.93,0.62,0.13],(n-0.5)*2.5); };
+    parts.push(sculpt(crust,toast,[-0.46,0.11,-0.12],[0.46,0.33,0.12],0.011));
+    // face, traced from the character sheet; the smile must stay last
+    const ink=()=>[0.05,0.04,0.035], front=-DEPTH-0.005;
+    const stroke=(pts,r)=>parts.push(tube(pts.map(([x,y])=>[x,y,front]),()=>r,ink,10));
+    stroke([[0.074,-0.012],[0.092,-0.022],[0.103,-0.004],[0.095,0.022],[0.076,0.036],[0.054,0.032],[0.04,0.012],[0.039,-0.018],[0.039,-0.048]],0.0115);
+    stroke([[-0.094,0.036],[-0.074,0.038],[-0.059,0.024],[-0.058,0.003],[-0.072,-0.01],[-0.088,-0.004],[-0.087,0.012],[-0.072,0.012]],0.0115);
+    stroke(Array.from({length:13},(_,i)=>{ const x=-0.058+i*0.116/12; return [x,-0.175+x*x*8]; }),0.0115);
     return parts;
   }
   const torso=()=>[]; // the wedge is head and body in one
@@ -268,15 +273,17 @@ const CHEESE = (() => {
   }
   const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d,s)=>charcoal(d[0]*0.1,f*0.3,s*0.3), 6);
 
-  // ----- thin stick arm with one elbow -----
+  // ----- chunky low-poly arm with one elbow, tapering to the small wrist -----
+  const PROFILE=[0.062,0.055,0.043,0.052,0.03];
   function arm(a,b,hint){
     const d=[0,1,2].map(k=>b[k]-a[k]), l=Math.hypot(...d)||0.001, u=d.map(v=>v/l);
     const h=hint[0]*u[0]+hint[1]*u[1]+hint[2]*u[2];
     let p=hint.map((v,k)=>v-u[k]*h); const pl=Math.hypot(...p)||1; p=p.map(v=>v/pl);
     const bend=Math.sqrt(Math.max(0,0.31*0.31-(l/2)*(l/2)));
     const elbow=[0,1,2].map(k=>(a[k]+b[k])/2+p[k]*bend*0.9);
-    const path=line(a,elbow,6).concat(line(elbow,b,6).slice(1));
-    return tube(path, t=>Math.abs(t-0.5)<0.01?0.033:0.028-0.004*t, (f,d,s)=>charcoal(s*0.3,f*0.5,0), 6);
+    const path=line(a,elbow,7).concat(line(elbow,b,7).slice(1));
+    return tube(path, t=>{ const q=Math.min(3.999,t*4), i=Math.floor(q); return PROFILE[i]+(PROFILE[i+1]-PROFILE[i])*(q-i); },
+      (f,d,s)=>charcoal(s*0.3,f*0.5,0), 8);
   }
   return {head,torso,palm,segment,arm};
 })();
@@ -361,7 +368,7 @@ cheeseMat.onBeforeCompile=sh=>{
 };
 const BACK=0.1;
 function makeMouth(parent){
-  const g=new THREE.Group(); g.position.set(0,-0.17,-0.121); parent.add(g);
+  const g=new THREE.Group(); g.position.set(0,-0.17,-0.101); parent.add(g);
   const disc=(rx,ry,color,y,z)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color,roughness:0.6})); m.scale.set(rx,ry,0.008); m.position.set(0,y,z); g.add(m); };
   disc(0.075,0.065,0x1a0505,0,0); disc(0.045,0.024,0xff6f86,-0.032,-0.006);
   g.visible=false; return g;
@@ -385,14 +392,14 @@ function placeCheese(r,head,yaw,pitch,roll,hands){
   const inv=q.clone().invert();
   hands=hands.map(h=>{
     const p=h.clone().sub(head).applyQuaternion(inv), m=0.07, z=p.z-BACK;
-    const half=0.47*(0.29-p.y)/0.94+m, deep=0.115+m;
-    if(p.y<-0.65-m || p.y>0.29 || Math.abs(p.x)>=half || Math.abs(z)>=deep) return h;
+    const half=Math.min(0.43,0.36*(p.y+0.65)/0.84)+m, deep=0.095+m;
+    if(p.y<-0.65-m || p.y>0.31 || Math.abs(p.x)>=half || Math.abs(z)>=deep) return h;
     if(half-Math.abs(p.x) < deep-Math.abs(z)) p.x=Math.sign(p.x||1)*half; else p.z=BACK+(z>0?deep:-deep);
     return p.applyQuaternion(q).add(head);
   });
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
-    const at=onBody(0.235*s,-0.26,BACK), shoulder=[at.x,at.y,at.z];
+    const at=onBody(0.145*s,-0.24,BACK), shoulder=[at.x,at.y,at.z];
     const wrist=new THREE.Vector3(0,0,0.045).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
     const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the cheese
     const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
@@ -433,7 +440,8 @@ function wobble(dt,head,yaw){
   dripWait-=dt;
   if(speed>3.5 && dripWait<=0){
     const d=drips.find(d=>d.life<=0);
-    if(d){ d.m.position.set((Math.random()-0.5)*0.8,-0.64,BACK+(Math.random()-0.5)*0.2).applyAxisAngle(UP,yaw).add(head);
+    if(d){ const dy=-0.64+Math.random()*0.6, edge=(Math.random()<0.5?-1:1)*0.36*(dy+0.65)/0.84;
+      d.m.position.set(edge,dy,BACK+(Math.random()-0.5)*0.15).applyAxisAngle(UP,yaw).add(head);
       d.v=0; d.life=2.5; d.m.visible=true; d.m.scale.set(0.8,1.6,0.8); dripWait=0.08; }
   }
   for(const d of drips){
@@ -469,7 +477,7 @@ function talk(dt,r){
   const open=mouthOpen>0.06;
   r.lips.visible=!open; r.mouth.visible=open;
   r.mouth.scale.set(0.7+0.5*mouthOpen,0.25+1.15*mouthOpen,1);
-  const w=0.01/0.47; r.mouth.position.set(jiggle.value.x*w*w,-0.17,-0.121+jiggle.value.z*w*w);
+  const w=0.01/0.47; r.mouth.position.set(jiggle.value.x*w*w,-0.17,-0.101+jiggle.value.z*w*w);
 }
 
 // ---------- Input ----------
@@ -496,7 +504,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 8)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 9)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
