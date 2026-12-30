@@ -252,6 +252,8 @@ const CHEESE = (() => {
     const crust=(x,y,z)=>cap(x,y-x*x*-0.18,z*0.82,[-0.355,0.232,0],[0.355,0.232,0],0.078)+(noise(x*28,y*28,z*28)-0.5)*0.012;
     const toast=(x,y,z)=>{ const n=noise(x*30,y*30,z*30)*0.6+noise(x*10,y*10,z*10)*0.4; return n<0.5?mix([0.55,0.27,0.03],[0.80,0.47,0.06],n*2.2):mix([0.80,0.47,0.06],[0.93,0.62,0.13],(n-0.5)*2.5); };
     parts.push(sculpt(crust,toast,[-0.46,0.11,-0.12],[0.46,0.33,0.12],0.011));
+    const butt=(x,y,z)=>ell(Math.abs(x),y,z,[0.058,-0.33,DEPTH+0.012],[0.064,0.074,0.062]);
+    parts.push(sculpt(butt,toast,[-0.14,-0.42,0.03],[0.14,-0.24,0.19],0.007));
     // face, traced from the character sheet; the smile must stay last
     const ink=()=>[0.05,0.04,0.035], front=-DEPTH-0.005;
     const stroke=(pts,r)=>parts.push(tube(pts.map(([x,y])=>[x,y,front]),()=>r,ink,10));
@@ -274,7 +276,7 @@ const CHEESE = (() => {
   const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d,s)=>charcoal(d[0]*0.1,f*0.3,s*0.3), 6);
 
   // ----- chunky low-poly arm with one elbow, tapering to the small wrist -----
-  const PROFILE=[0.062,0.055,0.043,0.052,0.03];
+  const PROFILE=[0.084,0.08,0.062,0.074,0.033];
   function arm(a,b,hint){
     const d=[0,1,2].map(k=>b[k]-a[k]), l=Math.hypot(...d)||0.001, u=d.map(v=>v/l);
     const h=hint[0]*u[0]+hint[1]*u[1]+hint[2]*u[2];
@@ -425,34 +427,14 @@ function buzz(hand){
   });
 }
 
-// ---------- Drips ----------
-const dripMat=new THREE.MeshStandardMaterial({color:0xffc414,roughness:0.35});
-const drips=Array.from({length:40},()=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(0.028,10,8),dripMat); m.visible=false; scene.add(m); return {m,v:0,life:0}; });
-let dripWait=0;
+// ---------- Jiggle ----------
 function wobble(dt,head,yaw){
   const move=head.clone().sub(lastHead).divideScalar(dt); lastHead.copy(head);
   if(move.length()>20) move.set(0,0,0);
-  const speed=move.length();
   // spring: the cheese lags behind your movement, then wobbles back
   const target=move.clone().multiplyScalar(-0.018).applyAxisAngle(UP,-yaw).clampLength(0,0.11);
   jiggleVel.addScaledVector(target.sub(jiggle.value),180*dt).multiplyScalar(Math.exp(-6*dt));
   jiggle.value.addScaledVector(jiggleVel,dt).clampLength(0,0.14);
-  dripWait-=dt;
-  if(speed>3.5 && dripWait<=0){
-    const d=drips.find(d=>d.life<=0);
-    if(d){ const dy=-0.64+Math.random()*0.6, edge=(Math.random()<0.5?-1:1)*0.36*(dy+0.65)/0.84;
-      d.m.position.set(edge,dy,BACK+(Math.random()-0.5)*0.15).applyAxisAngle(UP,yaw).add(head);
-      d.v=0; d.life=2.5; d.m.visible=true; d.m.scale.set(0.8,1.6,0.8); dripWait=0.08; }
-  }
-  for(const d of drips){
-    if(d.life<=0) continue;
-    d.life-=dt; d.v+=CFG.gravity*dt;
-    const next=d.m.position.clone(); next.y+=d.v*dt;
-    const hit=pushOut(V(next.x,next.y,next.z),0.01);
-    if(hit.normal){ d.m.position.set(hit.pos.x,hit.pos.y,hit.pos.z); d.v=0; d.m.scale.set(1.8,0.25,1.8); }
-    else d.m.position.copy(next);
-    if(d.life<=0) d.m.visible=false;
-  }
 }
 
 // ---------- Microphone ----------
@@ -504,7 +486,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 9)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 10)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
