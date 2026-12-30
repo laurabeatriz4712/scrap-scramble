@@ -17,8 +17,8 @@ canvas{display:block}
 <body>
 <div id="hud"></div>
 <div id="help">
-<b>Headset:</b> push off floors and walls with your hands. Trigger = index finger, grip = middle finger, press A or X = thumb. Y = camera: poke its buttons, hold grip to move it. Hold a trigger to web-swing. Right stick = turn.<br>
-<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. Q / E = webs. V = camera, B = record. Fingers: Z X C (left), J K L (right). H hides this.
+<b>Headset:</b> push off floors and walls with your hands. Trigger = index finger, grip = middle finger, press A or X = thumb. The camera is on the front desk: hold grip to pick it up, poke its buttons, press Y to send it back. Hold a trigger to web-swing. Right stick = turn.<br>
+<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. Q / E = webs. V = camera back to desk, B = record. Fingers: Z X C (left), J K L (right). H hides this.
 </div>
 <button id="vr" disabled>Checking VR…</button>
 
@@ -955,45 +955,51 @@ function updateWeb(i,dt,wrist,head){
 const isQuest3=/Quest 3/.test(navigator.userAgent||'');
 const QUALITY=[['480p 30',854,480,30,2.5e6],['720p 30',1280,720,30,5e6],['1080p 30',1920,1080,30,9e6],['1080p 60',1920,1080,60,14e6]].slice(0,isQuest3?4:3);
 const SMOOTH=[['Off',0],['Low',12],['Medium',6],['High',2.5]];
-const cam={front:true,fov:70,smooth:2,quality:1,open:false,rec:null,note:''};
+const cam={front:true,first:false,fov:70,smooth:2,quality:1,rec:null,note:''};
 const shot=new THREE.PerspectiveCamera(70,16/9,0.05,100); shot.layers.enable(MIRROR_ONLY);
 const view=new THREE.WebGLRenderTarget(480,270);
-const tablet=new THREE.Group(); tablet.visible=false; rig.add(tablet);
+const tablet=new THREE.Group(); scene.add(tablet); // lives in the world, not on you
 const panelCanvas=document.createElement('canvas'); panelCanvas.width=640; panelCanvas.height=300;
 const panelTex=new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace=THREE.SRGBColorSpace;
 const TW=0.34, VH=TW*9/16, PH=TW*300/640; // tablet width, screen height, button panel height
-mesh(new THREE.BoxGeometry(TW+0.02,VH+PH+0.02,0.012),new THREE.MeshStandardMaterial({color:0x14100e,roughness:0.4}),tablet,0,0,-0.008);
+// rounded tablet body with a raised rim around the screen
+function rounded(path,w,h,r){
+  const x=-w/2, y=-h/2;
+  path.moveTo(x+r,y); path.lineTo(x+w-r,y); path.quadraticCurveTo(x+w,y,x+w,y+r); path.lineTo(x+w,y+h-r);
+  path.quadraticCurveTo(x+w,y+h,x+w-r,y+h); path.lineTo(x+r,y+h); path.quadraticCurveTo(x,y+h,x,y+h-r); path.lineTo(x,y+r); path.quadraticCurveTo(x,y,x+r,y);
+  return path;
+}
+const H=VH+PH, RIM=0.026;
+const outline=rounded(new THREE.Shape(),TW+RIM*2,H+RIM*2,0.04); outline.holes.push(rounded(new THREE.Path(),TW,H,0.008));
+mesh(new THREE.ExtrudeGeometry(outline,{depth:0.018,bevelEnabled:true,bevelThickness:0.004,bevelSize:0.004,bevelSegments:2}),
+  new THREE.MeshStandardMaterial({color:0x8d8f96,roughness:0.35,metalness:0.6}),tablet,0,0,-0.012);
+mesh(new THREE.BoxGeometry(TW+0.01,H+0.01,0.01),new THREE.MeshStandardMaterial({color:0x121214,roughness:0.4}),tablet,0,0,-0.008);
 mesh(new THREE.PlaneGeometry(TW,VH),new THREE.MeshBasicMaterial({map:view.texture,fog:false}),tablet,0,PH/2,0);
 mesh(new THREE.PlaneGeometry(TW,PH),new THREE.MeshBasicMaterial({map:panelTex,fog:false}),tablet,0,-VH/2,0);
+for(const z of [0.012,-0.018]) mesh(new THREE.SphereGeometry(0.008,12,8),new THREE.MeshStandardMaterial({color:0x0a1830,roughness:0.1,metalness:0.8}),tablet,0,H/2+RIM/2,z);
+function toDesk(){
+  held=-1; tablet.position.set(0.8,1.17+H/2+RIM,-6.05); tablet.quaternion.identity(); cam.snap=true;
+}
 // buttons: [x, y, width, height, label, action] in panel pixels
 const BUTTONS=[
-  [10,10,305,80,()=>'View: '+(cam.front?'FRONT':'BACK'),()=>{cam.front=!cam.front; cam.snap=true;}],
-  [325,10,305,80,()=>'Smooth: '+SMOOTH[cam.smooth][0],()=>cam.smooth=(cam.smooth+1)%SMOOTH.length],
+  [10,10,305,80,()=>cam.front?'FRONT':'BACK',()=>{ if(!cam.first) cam.front=!cam.front; cam.first=false; cam.snap=true; },()=>!cam.first],
+  [325,10,305,80,()=>'1ST PERSON',()=>{cam.first=true; cam.snap=true;},()=>cam.first],
   [10,100,90,80,()=>'-',()=>cam.fov=Math.max(40,cam.fov-10)],
   [225,100,90,80,()=>'+',()=>cam.fov=Math.min(100,cam.fov+10)],
   [325,100,305,80,()=>QUALITY[cam.quality][0],()=>{ if(!cam.rec) cam.quality=(cam.quality+1)%QUALITY.length; }],
-  [10,190,305,80,()=>cam.rec?'STOP':'RECORD',()=>cam.rec?stopRec():startRec()],
-  [325,190,305,80,()=>'CLOSE',()=>toggleCamera()],
+  [10,190,305,80,()=>'Smooth: '+SMOOTH[cam.smooth][0],()=>cam.smooth=(cam.smooth+1)%SMOOTH.length],
+  [325,190,305,80,()=>cam.rec?'STOP':'RECORD',()=>cam.rec?stopRec():startRec()],
 ];
 function drawPanel(){
   const c=panelCanvas.getContext('2d');
   c.fillStyle='#1b1210'; c.fillRect(0,0,640,300); c.textAlign='center'; c.textBaseline='middle'; c.font='bold 32px system-ui';
-  for(const [x,y,w,h,label] of BUTTONS){
-    const text=label(); c.fillStyle=text==='STOP'?'#c62828':'#4a2a1c'; c.fillRect(x,y,w,h); c.fillStyle='#ffe9c4'; c.fillText(text,x+w/2,y+h/2);
+  for(const [x,y,w,h,label,,active] of BUTTONS){
+    const text=label(); c.fillStyle=text==='STOP'?'#c62828':active?.()?'#b86a1c':'#4a2a1c'; c.fillRect(x,y,w,h); c.fillStyle='#ffe9c4'; c.fillText(text,x+w/2,y+h/2);
   }
   c.fillStyle='#ffe9c4'; c.fillText('FOV '+cam.fov,162,140);
   c.font='20px system-ui'; c.fillText(cam.note||(isQuest3?'Quest 3 / 3S: up to 1080p 60':'Up to 1080p 30'),320,287);
   panelTex.needsUpdate=true;
 }
-function toggleCamera(){
-  cam.open=!cam.open; tablet.visible=cam.open; cam.snap=true;
-  if(cam.open){ // pop up in front of your face
-    const q=camera.quaternion, f=new THREE.Vector3(0,0,-1).applyQuaternion(q); f.y=0; f.normalize();
-    tablet.position.copy(camera.position).addScaledVector(f,0.55); tablet.position.y-=0.12;
-    tablet.rotation.set(0,Math.atan2(-f.x,-f.z),0); drawPanel();
-  } else if(cam.rec) stopRec();
-}
-
 // ---- recording: a second renderer draws straight into its own canvas, which the browser encodes ----
 let recRenderer=null;
 function startRec(){
@@ -1029,43 +1035,44 @@ function save(blob,type){
   document.body.append(a);
 }
 
-// ---- poking the buttons and grabbing the tablet ----
-const poking=[false,false]; let held=-1; const holdOffset=new THREE.Vector3();
-function touchCamera(local,gripping){ // local: hand positions relative to the rig
-  if(!cam.open) return;
-  local.forEach((p,i)=>{
-    if(held<0 && gripping[i] && p.distanceTo(tablet.position)<0.24){ held=i; holdOffset.subVectors(tablet.position,p); buzz(i); }
-    if(held===i){ if(gripping[i]) tablet.position.addVectors(p,holdOffset); else held=-1; }
-  });
-  if(held>=0){ const d=camera.position.clone().sub(tablet.position); tablet.rotation.set(0,Math.atan2(d.x,d.z),0); }
-  tablet.updateMatrix();
-  local.forEach((p,i)=>{
-    const t=p.clone().sub(tablet.position).applyQuaternion(tablet.quaternion.clone().invert());
-    const px=(t.x/TW+0.5)*640, py=(0.5-(t.y+VH/2)/PH)*300, near=Math.abs(t.z)<0.035;
-    const b=near&&BUTTONS.find(([x,y,w,h])=>px>x&&px<x+w&&py>y&&py<y+h);
-    if(b && !poking[i] && held!==i){ poking[i]=true; buzz(i); b[5](); drawPanel(); }
-    if(Math.abs(t.z)>0.06) poking[i]=false;
+// ---- poking the buttons, grabbing and placing the tablet (all in world space) ----
+const poking=[false,false], wasGripping=[false,false]; let held=-1; const holdOffset=new THREE.Vector3(), holdTurn=new THREE.Quaternion();
+function touchCamera(tips,quats,gripping){
+  tips.forEach((p,i)=>{
+    const local=p.clone().sub(tablet.position).applyQuaternion(tablet.quaternion.clone().invert());
+    const reach=Math.abs(local.x)<TW/2+0.12 && Math.abs(local.y)<H/2+0.12 && Math.abs(local.z)<0.18;
+    if(held<0 && gripping[i] && !wasGripping[i] && reach){
+      held=i; const inv=quats[i].clone().invert();
+      holdOffset.copy(tablet.position).sub(p).applyQuaternion(inv); holdTurn.copy(inv).multiply(tablet.quaternion); buzz(i);
+    }
+    wasGripping[i]=gripping[i];
+    if(held===i){ // it turns with your wrist so you can aim it, and stays put when you let go
+      if(gripping[i]){ tablet.position.copy(holdOffset).applyQuaternion(quats[i]).add(p); tablet.quaternion.copy(quats[i]).multiply(holdTurn); }
+      else held=-1;
+      return;
+    }
+    const px=(local.x/TW+0.5)*640, py=(0.5-(local.y+VH/2)/PH)*300;
+    const b=Math.abs(local.z)<0.035 && BUTTONS.find(([x,y,w,h])=>px>x&&px<x+w&&py>y&&py<y+h);
+    if(b && !poking[i]){ poking[i]=true; buzz(i); b[5](); drawPanel(); }
+    if(Math.abs(local.z)>0.06) poking[i]=false;
   });
 }
 
-// ---- follow camera ----
-const camAt=new THREE.Vector3(), camLook=new THREE.Vector3(); let frame=0, sinceView=0;
-function filmFrame(dt,head,yaw){
-  if(!cam.open) return;
-  // FRONT films your face, BACK films from behind you
-  const side=cam.front?1:-1, fwd=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
-  const want=head.clone().addScaledVector(fwd,2.1*side); want.y+=0.15;
-  const dir=want.clone().sub(head), dist=dir.length(); dir.normalize();
-  const wall=raycast(V(head.x,head.y,head.z),V(dir.x,dir.y,dir.z),dist+0.2);
-  if(wall) want.copy(head).addScaledVector(dir,Math.max(0.3,wall.dist-0.2));
+// ---- what the camera sees ----
+const flipLens=new THREE.Quaternion(0,1,0,0); let frame=0;
+function filmFrame(dt,head,look){
+  const want=cam.first?head:tablet.position, aim=cam.first?look.clone():tablet.quaternion.clone();
+  if(!cam.first && cam.front) aim.multiply(flipLens); // FRONT looks out of the screen side, BACK out of the back
   const k=SMOOTH[cam.smooth][1], t=k&&!cam.snap?1-Math.exp(-k*dt):1; cam.snap=false;
-  camAt.lerp(want,t); camLook.lerp(head.clone().add(new THREE.Vector3(0,-0.28,0)),t);
-  shot.position.copy(camAt); shot.lookAt(camLook);
+  shot.position.lerp(want,t); shot.quaternion.slerp(aim,t);
+  // in first person your own body would block the view
+  cam.first?shot.layers.disable(MIRROR_ONLY):shot.layers.enable(MIRROR_ONLY);
   if(shot.fov!==cam.fov){ shot.fov=cam.fov; shot.updateProjectionMatrix(); }
 
   const rec=cam.rec; let due=false;
   if(rec){ rec.wait+=dt; if(rec.wait>=1/rec.fps-0.002){ due=true; rec.wait=Math.max(0,Math.min(rec.wait-1/rec.fps,1/rec.fps)); } }
-  const preview=++frame%4===0; // the little screen updates less often to save power
+  // the little screen only updates when you are near it or recording, to save power
+  const preview=++frame%4===0 && (rec || held>=0 || head.distanceTo(tablet.position)<4);
   if(!preview && !due) return;
   tablet.visible=false;
   if(due){ recRenderer.render(scene,shot); rec.track.requestFrame?.(); }
@@ -1077,10 +1084,11 @@ function filmFrame(dt,head,yaw){
   }
   tablet.visible=true;
 }
+toDesk(); drawPanel();
 
 // ---------- Input ----------
 const keys={}; let yaw=0,pitch=-0.3,phase=0,turnReady=true;
-addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='KeyV'&&!e.repeat) toggleCamera(); if(e.code==='KeyB'&&!e.repeat&&cam.open){ cam.rec?stopRec():startRec(); } if(e.code==='KeyH'){const h=document.getElementById('help'); h.hidden=!h.hidden;} if(e.code==='Space') e.preventDefault(); });
+addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='KeyV') toDesk(); if(e.code==='KeyB'&&!e.repeat){ cam.rec?stopRec():startRec(); } if(e.code==='KeyH'){const h=document.getElementById('help'); h.hidden=!h.hidden;} if(e.code==='Space') e.preventDefault(); });
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('blur',()=>{ for(const k in keys) keys[k]=false; });
 renderer.domElement.addEventListener('click',()=>{ try{ renderer.domElement.requestPointerLock()?.catch?.(()=>{}); }catch(e){} });
@@ -1108,7 +1116,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 19)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 20)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
@@ -1164,7 +1172,7 @@ renderer.setAnimationLoop(time=>{
         const b=pad.buttons;
         gripping[i]=(b[1]?.value||0)>0.6;
         // Y on the left controller opens and closes the camera
-        if(i===0){ const y=!!b[5]?.pressed; if(y&&!yHeld) toggleCamera(); yHeld=y; }
+        if(i===0){ const y=!!b[5]?.pressed; if(y&&!yHeld) toDesk(); yHeld=y; }
         smooth(fingers[i],'index',b[0]?.value||0,dt);
         const pull=b[0]?.value||0; webWant[i]=webHeld[i]?pull>0.3:pull>0.6;
         smooth(fingers[i],'grip',b[1]?.value||0,dt);
@@ -1215,14 +1223,13 @@ renderer.setAnimationLoop(time=>{
     updateWeb(i,dt,wrist,V(head.x,head.y,head.z));
   });
   if(inVR){
-    const back=turn.clone().invert();
-    // poke with the fingertips you can see
-    touchCamera(mine.hands.map(h=>new THREE.Vector3(0,0,-0.09).applyQuaternion(h.quaternion).add(h.position).sub(rig.position).applyQuaternion(back)),gripping);
+    // poke and grab with the fingertips you can see
+    touchCamera(mine.hands.map(h=>new THREE.Vector3(0,0,-0.09).applyQuaternion(h.quaternion).add(h.position)),mine.hands.map(h=>h.quaternion),gripping);
   }
   updateFallen(dt);
   wobble(dt,myHead,bodyYaw);
   talk(dt,mine);
-  filmFrame(dt,myHead,bodyYaw);
+  filmFrame(dt,myHead,turn.clone().multiply(camera.quaternion));
   renderer.render(scene,camera);
 });
 </script>
