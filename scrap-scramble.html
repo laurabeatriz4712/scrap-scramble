@@ -1000,6 +1000,96 @@ function drawPanel(){
   c.font='20px system-ui'; c.fillText(cam.note||(isQuest3?'Quest 3 / 3S: up to 1080p 60':'Up to 1080p 30'),320,287);
   panelTex.needsUpdate=true;
 }
+// ---------- make recordings play properly in galleries ----------
+// MediaRecorder writes a live stream: MP4 comes in fragments with no length, WebM has no duration.
+async function fixVideo(blob,seconds){
+  const u8=new Uint8Array(await blob.arrayBuffer());
+  try{
+    const out=blob.type.includes('mp4')?defragment(u8):webmDuration(u8,seconds);
+    return out?new Blob(out,{type:blob.type}):blob;
+  }catch(e){ console.warn(e); return blob; } // keep the original if anything is unexpected
+}
+function webmDuration(u8,seconds){
+  let i=0; while(i<u8.length-12 && !(u8[i]===0x15&&u8[i+1]===0x49&&u8[i+2]===0xA9&&u8[i+3]===0x66)) i++;
+  if(i>=u8.length-12) return null;
+  let width=1; while(width<=8 && !(u8[i+4]&(0x100>>width))) width++;
+  let size=u8[i+4]&((0x100>>width)-1); for(let k=1;k<width;k++) size=size*256+u8[i+4+k];
+  const start=i+4+width, info=u8.subarray(start,start+size);
+  for(let k=0;k<info.length-1;k++) if(info[k]===0x44&&info[k+1]===0x89) return null;
+  const dur=new Uint8Array(11); dur.set([0x44,0x89,0x88]); new DataView(dur.buffer).setFloat64(3,seconds*1000);
+  const head=new Uint8Array(12); head.set([0x15,0x49,0xA9,0x66,0x01]);
+  let n=size+11; for(let k=11;k>=5;k--){ head[k]=n%256; n=Math.floor(n/256); }
+  return [u8.subarray(0,i),head,info,dur,u8.subarray(start+size)];
+}
+// Turns a fragmented MP4 into an ordinary one with a full index and correct length.
+function defragment(u8){
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength), u32=o=>dv.getUint32(o);
+  const boxes=(from,to)=>{ const list=[]; for(let o=from;o+8<=to;){ let size=u32(o), head=8;
+      if(size===1){ size=u32(o+8)*2**32+u32(o+12); head=16; } if(!size) size=to-o; if(size<head||o+size>to) break;
+      list.push({type:String.fromCharCode(...u8.subarray(o+4,o+8)),at:o,body:o+head,end:o+size}); o+=size; } return list; };
+  const kids=(b,type)=>boxes(b.body,b.end).filter(x=>x.type===type), kid=(b,type)=>kids(b,type)[0];
+  const top=boxes(0,u8.length), ftyp=top.find(b=>b.type==='ftyp'), moov=top.find(b=>b.type==='moov');
+  if(!ftyp||!moov||!top.some(b=>b.type==='moof')) return null;
+  const tracks={};
+  for(const trak of kids(moov,'trak')){ const tkhd=kid(trak,'tkhd'), id=u32(tkhd.body+(u8[tkhd.body]?20:12)); tracks[id]={samples:[],chunks:[],def:[0,0,0]}; }
+  const mvex=kid(moov,'mvex');
+  if(mvex) for(const x of kids(mvex,'trex')){ const t=tracks[u32(x.body+4)]; if(t) t.def=[u32(x.body+12),u32(x.body+16),u32(x.body+20)]; }
+  for(const moof of top.filter(b=>b.type==='moof')){
+    let next=moof.at;
+    for(const traf of kids(moof,'traf')){
+      const h=kid(traf,'tfhd'), flags=u32(h.body)&0xffffff, t=tracks[u32(h.body+4)]; let o=h.body+8, base=moof.at, [dur,size,sflags]=t.def;
+      if(flags&1){ base=u32(o)*2**32+u32(o+4); o+=8; } else if(!(flags&0x20000) && next!==moof.at) base=next;
+      if(flags&2) o+=4; if(flags&8){ dur=u32(o); o+=4; } if(flags&16){ size=u32(o); o+=4; } if(flags&32) sflags=u32(o);
+      let data=base;
+      for(const run of kids(traf,'trun')){
+        const f=u32(run.body)&0xffffff, count=u32(run.body+4); let p=run.body+8, first=null;
+        if(f&1){ data=base+dv.getInt32(p); p+=4; } if(f&4){ first=u32(p); p+=4; }
+        if(!count) continue;
+        const chunk={from:data,to:data,count,track:t}; t.chunks.push(chunk);
+        for(let n=0;n<count;n++){
+          let d=dur, z=size, g=n===0&&first!==null?first:sflags, c=0;
+          if(f&0x100){ d=u32(p); p+=4; } if(f&0x200){ z=u32(p); p+=4; } if(f&0x400){ g=u32(p); p+=4; } if(f&0x800){ c=dv.getInt32(p); p+=4; }
+          t.samples.push({d,z,c,key:!(g&0x10000)}); data+=z;
+        }
+        chunk.to=data; if(data>u8.length) return null;
+      }
+      next=data;
+    }
+  }
+  const join=parts=>{ const all=new Uint8Array(parts.reduce((a,p)=>a+p.length,0)); let o=0; for(const p of parts){ all.set(p,o); o+=p.length; } return all; };
+  const nums=list=>{ const a=new Uint8Array(list.length*4), v=new DataView(a.buffer); list.forEach((n,i)=>v.setUint32(i*4,n>>>0)); return a; };
+  const make=(type,...parts)=>{ const body=join(parts); return join([nums([body.length+8]),Uint8Array.from(type,c=>c.charCodeAt(0)),body]); };
+  const runs=list=>{ const out=[]; for(const v of list){ const last=out[out.length-1]; if(last&&last[1]===v) last[0]++; else out.push([1,v]); } return out; };
+  // copy a header box, writing in its real length (64-bit versions hold it in two words)
+  const withLength=(b,offset0,offset1,value)=>{ const a=u8.slice(b.at,b.end), v=new DataView(a.buffer), o=b.body-b.at;
+    if(a[o]){ v.setUint32(o+offset1,Math.floor(value/2**32)); v.setUint32(o+offset1+4,value>>>0); } else v.setUint32(o+offset0,value); return a; };
+  const scale=b=>u32(b.body+(u8[b.body]?20:12));
+  const all=Object.values(tracks).flatMap(t=>t.chunks).sort((a,b)=>a.from-b.from);
+  let total=0; for(const c of all){ c.offset=total; total+=c.to-c.from; }
+  if(!total) return null;
+  const mvhd=kid(moov,'mvhd'), movieScale=scale(mvhd);
+  const buildMoov=dataStart=>{
+    let longest=0;
+    const traks=kids(moov,'trak').map(trak=>{
+      const tkhd=kid(trak,'tkhd'), t=tracks[u32(tkhd.body+(u8[tkhd.body]?20:12))], mdia=kid(trak,'mdia'), mdhd=kid(mdia,'mdhd'), minf=kid(mdia,'minf'), stbl=kid(minf,'stbl');
+      const media=t.samples.reduce((a,x)=>a+x.d,0), movie=Math.round(media/scale(mdhd)*movieScale); longest=Math.max(longest,movie);
+      const table=(type,rows)=>make(type,nums([0,rows.length]),nums(rows.flat()));
+      const parts=[u8.subarray(kid(stbl,'stsd').at,kid(stbl,'stsd').end), table('stts',runs(t.samples.map(x=>x.d))),
+        make('stsz',nums([0,0,t.samples.length]),nums(t.samples.map(x=>x.z))),
+        table('stsc',t.chunks.map((c,i)=>[i+1,c.count,1])), table('stco',t.chunks.map(c=>[dataStart+c.offset]))];
+      if(t.samples.some(x=>x.c)) parts.push(make('ctts',nums([0x01000000,t.samples.length]),nums(t.samples.flatMap(x=>[1,x.c]))));
+      if(t.samples.some(x=>!x.key)) parts.push(table('stss',t.samples.flatMap((x,i)=>x.key?[[i+1]]:[])));
+      const copy=b=>u8.subarray(b.at,b.end);
+      const newMinf=make('minf',...boxes(minf.body,minf.end).map(b=>b.type==='stbl'?make('stbl',...parts):copy(b)));
+      const newMdia=make('mdia',...boxes(mdia.body,mdia.end).map(b=>b.type==='mdhd'?withLength(b,16,24,media):b.type==='minf'?newMinf:copy(b)));
+      return make('trak',...boxes(trak.body,trak.end).filter(b=>b.type!=='edts').map(b=>b.type==='tkhd'?withLength(b,20,28,movie):b.type==='mdia'?newMdia:copy(b)));
+    });
+    return make('moov',withLength(mvhd,16,24,longest),...traks);
+  };
+  const header=u8.subarray(ftyp.at,ftyp.end), size=buildMoov(0).length, index=buildMoov(header.length+size+8);
+  return [header,index,nums([total+8]),Uint8Array.from('mdat',c=>c.charCodeAt(0)),...all.map(c=>u8.subarray(c.from,c.to))];
+}
+
 // ---- recording: a second renderer draws straight into its own canvas, which the browser encodes ----
 let recRenderer=null;
 function startRec(){
@@ -1010,11 +1100,16 @@ function startRec(){
     let stream=recRenderer.domElement.captureStream(0), track=stream.getVideoTracks()[0];
     if(!track.requestFrame){ track.stop(); stream=recRenderer.domElement.captureStream(fps); track=stream.getVideoTracks()[0]; }
     const audio=micStream?micStream.getAudioTracks():[];
-    const type=['video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    const type=['video/mp4;codecs=avc1.64002a,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4;codecs=avc1,opus','video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
     const media=new MediaRecorder(new MediaStream([track,...audio]),{mimeType:type,videoBitsPerSecond:bits});
     const chunks=[];
     media.ondataavailable=e=>e.data.size&&chunks.push(e.data);
-    media.onstop=()=>{ track.stop(); save(new Blob(chunks,{type:media.mimeType}),media.mimeType); };
+    const began=performance.now();
+    media.onstop=async()=>{
+      track.stop(); const seconds=(performance.now()-began)/1000;
+      cam.note='Preparing video...'; drawPanel();
+      save(await fixVideo(new Blob(chunks,{type:media.mimeType}),seconds),media.mimeType,seconds);
+    };
     media.start(1000);
     cam.rec={media,track,fps,wait:0}; cam.note=audio.length?'Recording with mic':'Recording (mic is off)';
   }catch(e){ cam.note='Cannot record: '+e.name; }
@@ -1023,14 +1118,16 @@ function startRec(){
 function stopRec(){
   if(!cam.rec) return;
   if(cam.rec.media.state!=='inactive') cam.rec.media.stop();
-  cam.rec=null; cam.note='Saved. Exit VR to download it'; drawPanel();
+  cam.rec=null; drawPanel();
 }
 let clips=0;
-function save(blob,type){
+function save(blob,type,seconds){
   if(!blob.size){ cam.note='The browser recorded nothing'; return drawPanel(); }
   const a=document.createElement('a'), n=++clips;
   a.href=URL.createObjectURL(blob); a.download='clip-'+Date.now()+(type.includes('mp4')?'.mp4':'.webm');
-  a.textContent='Download video '+n;
+  const info=Math.round(seconds)+'s, '+(blob.size/1e6).toFixed(1)+' MB';
+  a.textContent='Download video '+n+' ('+info+')';
+  cam.note='Ready ('+info+'). Exit VR to download'; drawPanel();
   a.style.cssText='position:fixed;left:50%;transform:translateX(-50%);z-index:2147483647;background:#ffb02e;color:#201500;padding:10px 18px;border-radius:8px;top:'+(190+(n-1)*48)+'px';
   document.body.append(a);
 }
@@ -1116,7 +1213,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 20)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 21)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   try{
