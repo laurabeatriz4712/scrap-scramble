@@ -19,13 +19,13 @@ canvas{display:block}
 <div id="help">
 <b>Online:</b> type your name in the box. In VR, poke the keyboard on the front desk to change name or join a room code.<br>
 <b>Headset:</b> push off floors and walls with your hands. Trigger = index finger, grip = middle finger, press A or X = thumb. The camera is on the front desk: hold grip to pick it up, poke its buttons, press Y to send it back. Hold a trigger to web-swing. Right stick = turn.<br>
-<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. Q / E = webs. V = camera back to desk, B = record. Fingers: Z X C (left), J K L (right). H hides this.
+<b>Computer:</b> click to look around. W/S = arm run, Space = climb, A/D = turn. V = camera back to desk, B = record. Fingers: Z X C (left), J K L (right). H hides this.
 </div>
 <button id="vr" disabled>Checking VR…</button>
 
 <script id="physics">
 // ---------- Physics (no rendering code, so it can be tested alone) ----------
-const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5, tug:3, webRange:32, webSpeed:16 };
+const CFG = { gravity:-9.8, handR:0.05, bodyR:0.22, jumpMul:1.25, maxSpeed:8, unstick:1.0, armScale:1.3, friction:3.5 };
 const V = (x=0,y=0,z=0)=>({x,y,z});
 const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.z);
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -33,8 +33,8 @@ const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)
 // Boxes are [centerX, centerY, centerZ, width, height, depth]
 const ROOF=[]; // [fromX, toX, height] of each ceiling step
 const BOXES = (()=>{
-  const b=[[0,-0.5,0.25, 25,1,21.5], [-7.05,4.5,-9.8, 10.9,9,0.6], [7.05,4.5,-9.8, 10.9,9,0.6], [0,5.9,-9.8, 3.2,6.2,0.6], [0,4.5,10.5, 25,9,1], [-12,4.5,0.25, 1,9,21.5], [12,4.5,0.25, 1,9,21.5]];
-  // ceiling follows the three vaults in steps, so webs stick where you see wood
+  const b=[[0,-0.5,0.25, 25,1,21.5], [0,4.5,-10, 25,9,1], [0,4.5,10.5, 25,9,1], [-12,4.5,0.25, 1,9,21.5], [12,4.5,0.25, 1,9,21.5]];
+  // ceiling follows the three vaults in steps, so it matches the wood you see
   for(const [mid,half,spring,rise] of [[0,4,5.3,3],[-7.75,3.75,5.3,2.1],[7.75,3.75,5.3,2.1]])
     for(let i=0;i<6;i++){ const w=half/3, x=mid-half+w*(i+0.5), t=(x-mid)/half, y=spring+rise*Math.sqrt(1-t*t*0.92);
       b.push([x,(y+10)/2,0.25, w,10-y,20]); ROOF.push([x-w/2,x+w/2,y]); }
@@ -42,9 +42,6 @@ const BOXES = (()=>{
     [s*4,2.65,-6, 0.62,5.3,0.62], [s*8.4,2.65,-2.6, 0.72,5.3,0.72], [s*5.4,2.65,-9.2, 0.55,5.3,0.55],
     [s*4,5.45,0.25, 0.4,0.36,19.5], [s*9.6,0.55,-9, 1.8,0.5,0.6], [s*7.9,0.22,-5.6, 1.5,0.25,0.8], [s*7.9,1.9,-5.6, 1.3,0.15,0.6],
     [s*9.4,0.3,-1.7, 0.6,0.6,0.6], [s*6.4,0.3,-8.3, 0.55,0.6,0.55], [s*7,4.45,-3.6, 1.5,0.35,1.5]);
-  // the pizza shop: floor, sides, back, ceiling and three stands
-  b.push([0,-0.5,-12.5, 9,1,5], [-4.25,2,-12.3, 0.5,4,4.8], [4.25,2,-12.3, 0.5,4,4.8], [0,2,-14.75, 9,4,0.5], [0,6.8,-12.4, 9,6.4,4.6]);
-  for(const x of [-1.9,0,1.9]) b.push([x,0.5,-13.2, 0.7,1,0.5]);
   b.push([0,0.58,-6.2, 6.6,1.16,0.9], [0,2.98,-6.2, 7.4,0.22,0.3], [0,5.55,-1.5, 2.3,0.4,2.3]);
   return b;
 })();
@@ -83,45 +80,9 @@ function sweep(from,to,r){
   return {pos:to, normal:null};
 }
 
-// First surface hit along a ray (dir must be length 1), or null.
-function raycast(o,d,max){
-  let best=max, hit=null;
-  const oa=[o.x,o.y,o.z], da=[d.x,d.y,d.z];
-  for(const b of BOXES){
-    let t0=0, t1=best, axis=-1;
-    for(let i=0;i<3;i++){
-      const inv=1/(da[i]||1e-9);
-      let a=(b[i]-b[i+3]/2-oa[i])*inv, c=(b[i]+b[i+3]/2-oa[i])*inv;
-      if(a>c) [a,c]=[c,a];
-      if(a>t0){ t0=a; axis=i; }
-      if(c<t1) t1=c;
-    }
-    if(axis>=0 && t0<=t1){ best=t0; const n=[0,0,0]; n[axis]=-Math.sign(da[axis]); hit={point:add(o,mul(d,t0)),normal:V(...n),dist:t0}; }
-  }
-  return hit;
-}
-// Aim help: if the exact ray misses, look a little around it.
-function aim(o,d,max){
-  const direct=raycast(o,d,max); if(direct) return direct;
-  const unit=a=>mul(a,1/(len(a)||1));
-  const side=unit(V(-d.z,0,d.x)), up=V(side.y*d.z-side.z*d.y, side.z*d.x-side.x*d.z, side.x*d.y-side.y*d.x);
-  for(const spread of [0.07,0.14]) for(let k=0;k<8;k++){
-    const a=k*Math.PI/4, h=raycast(o,unit(add(d,add(mul(side,Math.cos(a)*spread),mul(up,Math.sin(a)*spread)))),max);
-    if(h) return h;
-  }
-  return null;
-}
-// Stick a web. It never pulls by itself: you go up only by tugging on it.
-function attachWeb(P,i,anchor,head){
-  const chest=add(P.pos,add(head,V(0,-0.3,0))), floor=raycast(chest,V(0,-1,0),1.8);
-  // standing: leave enough slack to settle on the floor, so the web doesn't drag you
-  const l=Math.max(len(sub(anchor,chest)), floor?len(sub(anchor,V(chest.x,floor.point.y+0.37,chest.z))):0);
-  P.ropes[i]={anchor, len:Math.max(1.2,l), last:null};
-}
-
 function makePlayer(x,y,z){
   return { pos:V(x,y,z), vel:V(), history:[], touching:false,
-    hits:[], ropes:[null,null], hands:[0,1].map(()=>({anchor:null, normal:null, last:null, air:1})) };
+    hits:[], hands:[0,1].map(()=>({anchor:null, normal:null, last:null, air:1})) };
 }
 
 // head and hands are offsets from the player origin, already turned to world directions.
@@ -147,33 +108,6 @@ function stepPlayer(P, head, hands, dt){
     const m=mul(moves.reduce(add,V()),1/moves.length);
     P.pos=add(P.pos,m); P.vel=V();
   }
-  // tug: moving your hand away from where the web is stuck pulls you up it
-  P.ropes.forEach((w,i)=>{
-    if(!w) return;
-    const rel=sub(hands[i],head);
-    if(w.last){
-      const to=sub(w.anchor,add(P.pos,hands[i])), n=mul(to,1/(len(to)||1));
-      const moved=-dot(sub(rel,w.last),n), speed=moved/dt;
-      if(speed>0.45 && moved<0.2){
-        w.len=Math.max(1.2,Math.min(w.len,len(sub(w.anchor,add(P.pos,add(head,V(0,-0.3,0))))))-moved*CFG.tug);
-        const want=Math.min(9,speed*CFG.tug), have=dot(P.vel,n);
-        if(have<want) P.vel=add(P.vel,mul(n,want-have));
-        P.hands.forEach(h=>{h.anchor=null;h.last=null;}); P.touching=false; P.history=[];
-      }
-    }
-    w.last=rel;
-  });
-  // webs: a rope that can go slack but never stretch
-  for(let k=0;k<3;k++) for(const w of P.ropes){
-    if(!w) continue;
-    const d=sub(add(P.pos,add(head,V(0,-0.3,0))),w.anchor), l=len(d);
-    if(l<=w.len) continue;
-    const n=mul(d,1/l);
-    P.pos=sub(P.pos,mul(n,Math.min(l-w.len,CFG.webSpeed*dt)));
-    const out=dot(P.vel,n);
-    if(out>0) P.vel=sub(P.vel,mul(n,out));
-  }
-  if(P.ropes[0]||P.ropes[1]){ const sp=len(P.vel); if(sp>CFG.webSpeed) P.vel=mul(P.vel,CFG.webSpeed/sp); }
   // keep the head and torso out of walls
   let grounded=false;
   for(const off of [head, add(head,V(0,-0.45,0)), head]){ // head again, in case the chest push moved it
@@ -220,7 +154,7 @@ function desktopHand(i, mode, phase){
 <script id="net">
 // ---------- Multiplayer (no rendering code, so it can be tested alone) ----------
 // Players pass small messages through a free public MQTT relay, so no server of our own is needed.
-const NET = { urls:['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'], base:'scrapscramble-lb4712/v2', max:20, listen:1800, timeout:5000 };
+const NET = { urls:['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'], base:'scrapscramble-lb4712/v3', max:20, listen:1800, timeout:5000 };
 const cleanName = s => String(s??'').replace(/[^A-Za-z0-9 _.\-]/g,'').slice(0,15).trim();
 const cleanCode = s => String(s??'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);
 
@@ -313,7 +247,7 @@ function makeNet(name){
     }
     if(room!==net.room) return;
     if(m.x){ if(peers.delete(who)) touch(); return; }
-    if(!Array.isArray(m.s) || m.s.length!==36 || !m.s.every(v=>Number.isFinite(v)&&Math.abs(v)<100)) return;
+    if(!Array.isArray(m.s) || m.s.length!==29 || !m.s.every(v=>Number.isFinite(v)&&Math.abs(v)<100)) return;
     let p=peers.get(who);
     const theirName=cleanName(m.n)||'Player', joined=Number(m.j)||0;
     if(!p){ if(peers.size>=NET.max+8) return; peers.set(who,p={name:theirName,joined}); touch(); }
@@ -342,17 +276,14 @@ function makeNet(name){
 </script>
 
 <script id="model">
-// ---------- Cheese character (plain geometry, no rendering library) ----------
-const CHEESE = (() => {
-  const C = { cheese:[1.0,0.77,0.05], pale:[1.0,0.86,0.24], deep:[0.91,0.60,0.02], hole:[0.80,0.49,0.01], black:[0.085,0.075,0.07] };
+// ---------- Plush monkey (plain geometry, no rendering library) ----------
+const PLUSH = (() => {
+  const C={ teal:[0.10,0.39,0.49], red:[0.80,0.11,0.17], yellow:[0.94,0.70,0.11], cream:[0.91,0.83,0.69], ink:[0.07,0.055,0.05] };
   const mix=(a,b,t)=>{ t=Math.max(0,Math.min(1,t)); return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]; };
   const hash=(x,y,z)=>{ const s=Math.sin(x*127.1+y*311.7+z*74.7)*43758.5453; return s-Math.floor(s); };
   const noise=(x,y,z)=>{ const X=Math.floor(x),Y=Math.floor(y),Z=Math.floor(z);
     const f=[x-X,y-Y,z-Z].map(v=>v*v*(3-2*v)), l=(a,b,t)=>a+(b-a)*t, h=(i,j,k)=>hash(X+i,Y+j,Z+k);
     return l(l(l(h(0,0,0),h(1,0,0),f[0]),l(h(0,1,0),h(1,1,0),f[0]),f[1]), l(l(h(0,0,1),h(1,0,1),f[0]),l(h(0,1,1),h(1,1,1),f[0]),f[1]), f[2]); };
-  const cheese=(x,y,z)=>{ const n=noise(x*38,y*38,z*38)*0.65+noise(x*11,y*11,z*11)*0.35; return n<0.5?mix(C.deep,C.cheese,n*2.4-0.2):mix(C.cheese,C.pale,(n-0.55)*2.6); };
-  const charcoal=(x,y,z)=>C.black.map(v=>v*(0.6+noise(x*55,y*55,z*55)*0.9));
-
   // signed distance shapes
   const ell=(x,y,z,c,r)=>{ const a=(x-c[0])/r[0],b=(y-c[1])/r[1],d=(z-c[2])/r[2]; const k0=Math.hypot(a,b,d), k1=Math.hypot(a/r[0],b/r[1],d/r[2]); return k1?k0*(k0-1)/k1:-Math.min(...r); };
   const cap=(x,y,z,a,b,ra,rb=ra)=>{ const bx=b[0]-a[0],by=b[1]-a[1],bz=b[2]-a[2], px=x-a[0],py=y-a[1],pz=z-a[2];
@@ -427,68 +358,72 @@ const CHEESE = (() => {
   const line=(a,b,n)=>Array.from({length:n},(_,i)=>a.map((v,k)=>v+(b[k]-v)*i/(n-1)));
   const bezier=(a,c,b,n)=>Array.from({length:n},(_,i)=>{const t=i/(n-1),u=1-t;return a.map((v,k)=>u*u*v+2*u*t*c[k]+t*t*b[k]);});
 
-  // ----- pizza slice body, tip down (faces -z, origin at the player's eyes) -----
-  const TOP=0.19, BASE=-0.65, HALF=0.36, DEPTH=0.095;
-  const widthAt=y=>HALF*(y-BASE)/(TOP-BASE);
-  // [x, y, z, radius]
-  const side=(s,y,z,r)=>[s*(widthAt(y)+r*0.45),y,z,r];
-  const HOLES=[
-    [-0.19,0.035,-0.118,0.043],[-0.14,0.125,-0.113,0.022],[0.1,-0.27,-0.115,0.033],[-0.07,-0.32,-0.112,0.024],[0.02,-0.46,-0.112,0.028],[0.17,0.1,-0.11,0.025],
-    [-0.13,0.06,0.118,0.05],[0.14,0.02,0.115,0.04],[0.02,-0.14,0.117,0.046],[-0.08,-0.29,0.11,0.028],[0.07,-0.4,0.112,0.03],[0,0.11,0.11,0.025],[-0.01,-0.53,0.108,0.022],
-    side(-1,-0.08,0,0.04),side(-1,-0.36,0.01,0.032),side(1,-0.17,-0.01,0.042),side(1,-0.44,0,0.041)];
-  function head(k=1){
-    const slope=Math.hypot(TOP-BASE,HALF), nx=(TOP-BASE)/slope, ny=HALF/slope, R=0.022;
-    const slice=(x,y,z)=>{
-      const tri=Math.max(Math.abs(x)*nx-(y-BASE)*ny, y-TOP)+R, dz=Math.abs(z)-DEPTH+R;
-      let d=Math.min(Math.max(tri,dz),0)+Math.hypot(Math.max(tri,0),Math.max(dz,0))-R;
-      for(const h of HOLES) d=Math.max(d,h[3]-Math.hypot(x-h[0],y-h[1],z-h[2]));
-      return d;
-    };
-    const color=(x,y,z)=>{
-      let c=cheese(x,y,z);
-      for(const h of HOLES){ const d=Math.hypot(x-h[0],y-h[1],z-h[2])-h[3]; if(d<0.006) c=mix(C.hole,c,d/0.006); }
-      return c;
-    };
-    const parts=[sculpt(slice,color,[-0.4,-0.68,-0.12],[0.4,0.22,0.12],0.009*k)];
-    const crust=(x,y,z)=>cap(x,y-x*x*-0.18,z*0.82,[-0.355,0.232,0],[0.355,0.232,0],0.078)+(noise(x*28,y*28,z*28)-0.5)*0.012;
-    const toast=(x,y,z)=>{ const n=noise(x*30,y*30,z*30)*0.6+noise(x*10,y*10,z*10)*0.4; return n<0.5?mix([0.55,0.27,0.03],[0.80,0.47,0.06],n*2.2):mix([0.80,0.47,0.06],[0.93,0.62,0.13],(n-0.5)*2.5); };
-    parts.push(sculpt(crust,toast,[-0.46,0.11,-0.12],[0.46,0.33,0.12],0.011*k));
-    const butt=(x,y,z)=>ell(Math.abs(x),y,z,[0.058,-0.33,DEPTH+0.012],[0.064,0.074,0.062]);
-    parts.push(sculpt(butt,toast,[-0.14,-0.42,0.03],[0.14,-0.24,0.19],0.007*k));
-    // face, traced from the character sheet; the smile must stay last
-    const ink=()=>[0.05,0.04,0.035], front=-DEPTH-0.005;
-    const stroke=(pts,r)=>parts.push(tube(pts.map(([x,y])=>[x,y,front]),()=>r,ink,10));
-    stroke([[0.074,-0.012],[0.092,-0.022],[0.103,-0.004],[0.095,0.022],[0.076,0.036],[0.054,0.032],[0.04,0.012],[0.039,-0.018],[0.039,-0.048]],0.0115);
-    stroke([[-0.094,0.036],[-0.074,0.038],[-0.059,0.024],[-0.058,0.003],[-0.072,-0.01],[-0.088,-0.004],[-0.087,0.012],[-0.072,0.012]],0.0115);
-    stroke(Array.from({length:13},(_,i)=>{ const x=-0.058+i*0.116/12; return [x,-0.175+x*x*8]; }),0.0115);
-    return parts;
-  }
-  const torso=()=>[]; // the wedge is head and body in one
+  const tint=(c,x,y,z)=>{ const k=0.88+noise(x*45,y*45,z*45)*0.24; return c.map(v=>Math.min(1,v*k)); };
+  const paint=c=>(x,y,z)=>tint(c,x,y,z);
+  const wob=(x,y,z)=>(noise(x*14,y*14,z*14)-0.5)*0.035;
+  const merge=parts=>{ const out={pos:[],nor:[],col:[],idx:[]};
+    for(const p of parts){ const base=out.pos.length/3; for(const k of ['pos','nor','col']) for(const v of p[k]) out[k].push(v); for(const v of p.idx) out.idx.push(v+base); }
+    return out; };
+  const blob=(c,r,color,cell)=>sculpt((x,y,z)=>ell(x,y,z,c,r),color,c.map((v,i)=>v-r[i]-cell*2),c.map((v,i)=>v+r[i]+cell*2),cell);
+  // front of the muzzle, so the nose and smile can sit on it
+  const muzzleZ=(x,y)=>-0.128-0.055*Math.sqrt(Math.max(0,1-(x/0.09)**2-((y+0.065)/0.058)**2));
 
-  // ----- angular hands (fingers point -z, palm faces -y) -----
-  function palm(side){
-    const d=(x,y,z)=>{
-      let v=ell(x,y,z,[0,0,-0.008],[0.062,0.034,0.066]);
-      v=smin(v,ell(x,y,z,[-side*0.034,-0.006,0.012],[0.032,0.027,0.042]),0.025);
-      return smin(v,cap(x,y,z,[0,0,0.02],[0,0,0.082],0.034,0.041),0.025);
-    };
-    return sculpt((x,y,z)=>d(x,y,z)-0.022,charcoal,[-0.12,-0.08,-0.11],[0.12,0.08,0.15],0.016);
+  // head and upper body; origin is between your eyes, facing -z
+  function body(k=1){
+    // body colours: cream belly, red patch on the upper chest, yellow patch low on the other side
+    const coat=(x,y,z)=>{ const w=wob(x,y,z); let c=C.teal;
+      if(z<-0.04 && y<-0.17){
+        if((x/0.125)**2+((y+0.4)/0.19)**2<1+w*6) c=C.cream;
+        if(x<-0.035+w && y>-0.34+w && y<-0.19 && x>-0.17) c=C.red;
+        if(x>0.045+w && y<-0.43+w && x<0.19) c=C.yellow;
+      }
+      return tint(c,x,y,z); };
+    const torso=sculpt((x,y,z)=>smin(ell(x,y,z,[0,-0.29,0],[0.2,0.17,0.145]),ell(x,y,z,[0,-0.45,0.005],[0.185,0.17,0.145]),0.08),
+      coat,[-0.24,-0.65,-0.18],[0.24,-0.09,0.19],0.013*k);
+    const head=blob([0,0,0],[0.16,0.15,0.145],paint(C.teal),0.011*k);
+    const ears=[-1,1].map(s=>sculpt((x,y,z)=>Math.max(ell(x,y,z,[s*0.172,0.005,0],[0.058,0.066,0.032]), -ell(x,y,z,[s*0.182,0.005,-0.036],[0.03,0.037,0.016])),
+      paint(C.cream),[s*0.172-0.075,-0.08,-0.05],[s*0.172+0.075,0.09,0.05],0.008*k));
+    // the tuft: red in the middle, a red and a yellow one beside it
+    const tuft=[[[0.005,0.13,-0.02],[0.022,0.225,-0.035],0.026,C.red],[[-0.02,0.135,0],[-0.062,0.205,-0.005],0.023,C.yellow],[[0.012,0.135,0.03],[0.03,0.2,0.05],0.022,C.red]]
+      .map(([a,b,r,c])=>tube(line(a,b,5),t=>r*(0.75+Math.sin(t*2.4)*0.35),(f,d)=>tint(c,d[0]*0.1,f*0.2,d[2]*0.1),10));
+    const mask=sculpt((x,y,z)=>smin(ell(Math.abs(x),y,z,[0.054,0.022,-0.108],[0.072,0.076,0.05]),ell(x,y,z,[0,-0.03,-0.104],[0.085,0.062,0.05]),0.02),
+      paint(C.cream),[-0.15,-0.12,-0.18],[0.15,0.12,-0.03],0.007*k);
+    const muzzle=blob([0,-0.065,-0.128],[0.09,0.058,0.055],paint(C.cream),0.007*k);
+    const ink=()=>C.ink, stroke=pts=>tube(pts.map(([x,y])=>[x,y,muzzleZ(x,y)-0.006]),()=>0.0033,ink,6);
+    const nose=blob([0,-0.04,muzzleZ(0,-0.04)-0.004],[0.019,0.012,0.008],ink,0.004*k);
+    const smile=merge([stroke([[0,-0.05],[0,-0.065],[0,-0.08]]),
+      ...[-1,1].map(s=>stroke(Array.from({length:8},(_,i)=>{ const t=i/7; return [s*t*0.04,-0.08-Math.sin(t*Math.PI)*0.011+t*0.008]; })))]);
+    return { long:merge([torso,head,...tuft]), short:merge([...ears,mask,muzzle]), nose, smile };
   }
-  const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d,s)=>charcoal(d[0]*0.1,f*0.3,s*0.3), 6);
+  const cheek=(k=1,side=1)=>blob([0,0,0],[0.122,0.118,0.112],(x,y,z)=>{
+    const crease=Math.max(0,1-(x*side+0.098)/0.075), join=Math.max(0,1-(z+0.02)/0.09), top=Math.max(0,y/0.118);
+    const lit=1.1-0.42*crease-0.28*join-0.12*top; return tint(C.teal,x,y,z).map(v=>v*lit); },0.01*k);
 
-  // ----- chunky low-poly arm with one elbow, tapering to the small wrist -----
-  const PROFILE=[0.084,0.08,0.062,0.074,0.025];
-  function arm(a,b,hint){
+  // ----- soft three-fingered paws (fingers point -z, palm faces -y) -----
+  function palm(k=1){
+    const d=(x,y,z)=>smin(ell(x,y,z,[0,0,-0.004],[0.092,0.06,0.082]),cap(x,y,z,[0,0,0.02],[0,0,0.085],0.055,0.06),0.03);
+    return sculpt(d,paint(C.cream),[-0.12,-0.09,-0.11],[0.12,0.09,0.17],0.012*k);
+  }
+  const segment=(len,r0,r1)=>tube(line([0,0,0],[0,0,-len],3), t=>r0+(r1-r0)*t, (f,d)=>tint(C.cream,d[0]*0.2,f*0.3,d[1]*0.2), 10);
+
+  // ----- thick stuffed arm with coloured patches; side -1 is the left arm -----
+  const PROFILE=[0.098,0.094,0.082,0.084,0.042];
+  function arm(a,b,hint,side){
     const d=[0,1,2].map(k=>b[k]-a[k]), l=Math.hypot(...d)||0.001, u=d.map(v=>v/l);
     const h=hint[0]*u[0]+hint[1]*u[1]+hint[2]*u[2];
     let p=hint.map((v,k)=>v-u[k]*h); const pl=Math.hypot(...p)||1; p=p.map(v=>v/pl);
     const bend=Math.sqrt(Math.max(0,0.31*0.31-(l/2)*(l/2)));
     const elbow=[0,1,2].map(k=>(a[k]+b[k])/2+p[k]*bend*0.9);
-    const path=line(a,elbow,7).concat(line(elbow,b,7).slice(1));
-    return tube(path, t=>{ const q=Math.min(3.999,t*4), i=Math.floor(q); return PROFILE[i]+(PROFILE[i+1]-PROFILE[i])*(q-i); },
-      (f,d,s)=>charcoal(s*0.3,f*0.5,0), 8);
+    const path=line(a,elbow,12).concat(line(elbow,b,12).slice(1));
+    const color=(f,dir,s)=>{ const w=Math.sin(s*Math.PI*4)*0.025, g=f+w;
+      let c=C.teal;
+      if(g<0.34) c=side>0?C.red:C.yellow;
+      if(g>0.6 && g<0.86) c=C.red;
+      if(f>0.74 && f<0.92 && Math.abs(((s+(side>0?0.1:0.55))%1)-0.5)<0.2-Math.abs(f-0.83)) c=C.yellow;
+      return tint(c,s*0.9,f*1.3,side*0.1); };
+    return tube(path, t=>{ const q=Math.min(3.999,t*4), i=Math.floor(q); return PROFILE[i]+(PROFILE[i+1]-PROFILE[i])*(q-i); }, color, 16);
   }
-  return {head,torso,palm,segment,arm};
+  return {body,cheek,palm,segment,arm};
 })();
 </script>
 
@@ -500,7 +435,7 @@ const ROOM = (() => {
     const grp=m=>G[m]||(G[m]={pos:[],nor:[],uv:[],idx:[]});
     const vert=(g,p,n,uv)=>{ g.pos.push(...p); g.nor.push(...n); g.uv.push(...uv); return g.pos.length/3-1; };
     // UVs come from world position so textures keep the same scale everywhere
-    const TILE={tile:1.2,wood:1.6,floor:2.4,paper:2.4,carpet:4.2,ceil:2.2};
+    const TILE={wood:1.6,floor:2.4,paper:2.4,carpet:4.2,ceil:2.2};
     const uvOf=(m,p,n,grain)=>{ const t=TILE[m]||1; let u,v;
       if(Math.abs(n[1])>0.7){u=p[0];v=p[2];} else if(Math.abs(n[0])>Math.abs(n[2])){u=p[2];v=p[1];} else {u=p[0];v=p[1];}
       return grain==='v'?[v/t,u/t]:[u/t,v/t]; };
@@ -550,15 +485,12 @@ const ROOM = (() => {
     box('carpet',0,0.012,3.2,13.8,0.012,10.8);
 
     // walls: wallpaper, wood panelling and rails
-    for(const [x,w] of [[-6.55,9.9],[6.55,9.9]]) box('paper',x,4.3,-9.8,w,8.6,0.6);
-    box('paper',0,5.7,-9.8,3.2,5.8,0.6);
-    for(const [x,z,w,d] of [[0,10.1,23,0.2],[-11.6,0.25,0.2,19.5],[11.6,0.25,0.2,19.5]]) box('paper',x,4.3,z,w,8.6,d);
+    for(const [x,z,w,d] of [[0,-9.6,23,0.2],[0,10.1,23,0.2],[-11.6,0.25,0.2,19.5],[11.6,0.25,0.2,19.5]]) box('paper',x,4.3,z,w,8.6,d);
     for(const [y,h,t] of [[0.45,0.9,0.05],[0.95,0.12,0.09],[0.08,0.16,0.09],[3.9,0.18,0.1],[5.3,0.34,0.14]]){
-      if(y<2.8) for(const x of [-6.55,6.55]) box('wood',x,y,-9.5+t/2,9.9,h,t); else box('wood',0,y,-9.5+t/2,23,h,t);
-      box('wood',0,y,10-t/2,23,h,t);
+      box('wood',0,y,-9.5+t/2,23,h,t); box('wood',0,y,10-t/2,23,h,t);
       for(const s of [-1,1]) box('wood',s*(11.5-t/2),y,0.25,t,h,19.5);
     }
-    for(let x=-11;x<=11;x+=1.1) for(const z of [-9.47,9.97]) if(z>0||Math.abs(x)>1.7) box('wood',x,0.47,z,0.09,0.9,0.05,'v');
+    for(let x=-11;x<=11;x+=1.1) for(const z of [-9.47,9.97]) box('wood',x,0.47,z,0.09,0.9,0.05,'v');
     for(const s of [-1,1]) for(let z=-9;z<=10;z+=1.1) box('wood',s*11.47,0.47,z,0.05,0.9,0.09,'v');
 
     // pillars with stepped bases and capitals
@@ -598,16 +530,9 @@ const ROOM = (() => {
     box('wood',0,2.98,-6.2,7.4,0.22,0.3); box('wood',0,4.75,-6.2,7.4,0.18,0.24);
     box('paper',0,3.9,-6.3,7.4,1.66,0.08);
     for(const x of [-1.85,1.95]) box('wood',x,2.03,-6.6,0.2,1.75,0.2,'v');
-    // the pizza shop behind the desk
-    for(const s of [-1,1]) box('brass',s*1.66,1.4,-9.47,0.12,2.8,0.08);
-    box('brass',0,2.82,-9.47,3.44,0.1,0.08);
-    box('tile',0,-0.1,-12.05,8.4,0.2,5.1);
-    for(const s of [-1,1]){ box('shopwall',s*4.1,1.8,-12.3,0.2,3.6,4.6); box('shopwall',s*2.8,1.8,-10.13,2.4,3.6,0.06);
-      box('neonpink',s*3.98,3.3,-12.3,0.04,0.08,4.4); box('neoncyan',s*3.98,0.06,-12.3,0.04,0.08,4.4); box('neoncyan',s*1.58,1.4,-10.17,0.06,2.8,0.04); }
-    box('shopwall',0,3.2,-10.13,3.2,0.8,0.06); box('shopwall',0,1.8,-14.6,8.4,3.6,0.2); box('white',0,3.7,-12.3,8.4,0.2,4.6);
-    box('neonpink',0,3.3,-14.48,8,0.08,0.04); box('neoncyan',0,0.06,-14.48,8,0.08,0.04);
-    for(const z of [-11.2,-13]) box('lamp',0,3.59,z,3,0.02,0.3);
-    for(const x of [-1.9,0,1.9]){ box('shopred',x,0.48,-13.2,0.7,0.96,0.5); box('white',x,0.98,-13.2,0.78,0.05,0.56); }
+    box('dark',0,1.95,-9.45,3.6,1.8,0.06);
+    for(let i=0;i<=8;i++) box('wood',-1.8+i*0.45,1.95,-9.32,0.06,1.8,0.26,'v');
+    for(let j=0;j<=5;j++) box('wood',0,1.05+j*0.36,-9.32,3.66,0.06,0.26);
     for(const [x,w,h] of [[-2.7,0.9,0.22],[1.7,0.45,0.5],[2.55,0.22,0.1],[2.95,0.42,0.18]]) box('wood',x,1.17+h/2,-6.2,w,h,0.34);
     lathe('brass',-1.85,1.17,-6.1,[[0,0],[0.16,0],[0.17,0.05],[0.08,0.1],[0.15,0.22],[0.1,0.34],[0.025,0.36],[0.025,0.5]],14);
     lathe('shade',-1.85,1.17,-6.1,[[0.3,0.46],[0.18,0.8],[0,0.8]],16);
@@ -634,6 +559,7 @@ const ROOM = (() => {
       }
       flames.push([x+nx*0.02,y,z+nz*0.02,nx,nz]);
     }
+    flames.push([-1.85,1.85,-9.44,0,1]);
 
     // topiaries in tapered planters
     for(const s of [-1,1]) for(const [x,z,k] of [[9.4,-1.7,1],[6.4,-8.3,0.85]]){
@@ -713,11 +639,6 @@ const ROOM = (() => {
     const diamonds=(c,fill,step)=>{ for(let x=0;x<S;x+=step) for(let y=0;y<S;y+=step){ c.fillStyle=fill; c.beginPath();
       c.moveTo(x+step/2,y); c.lineTo(x+step,y+step/2); c.lineTo(x+step/2,y+step); c.lineTo(x,y+step/2); c.fill(); } };
     return {
-      tile:make((c,h)=>{ const s=S/4;
-        for(let x=0;x<4;x++) for(let y=0;y<4;y++){ c.fillStyle=(x+y)%2?'#f1ead8':'#c8372d'; c.fillRect(x*s,y*s,s,s); }
-        c.strokeStyle='#6d665c'; h.strokeStyle='#000'; c.lineWidth=h.lineWidth=5;
-        for(let i=0;i<=4;i++) for(const g of [c,h]){ g.beginPath(); g.moveTo(i*s,0); g.lineTo(i*s,S); g.moveTo(0,i*s); g.lineTo(S,i*s); g.stroke(); }
-        speckle(c,h,2500,0.04); },3,0.22,0.2),
       wood:make(planks(4,[122,66,34]),3,0.55,0.5),
       floor:make(planks(8,[110,56,28]),4,0.34,0.5),
       ceil:make(planks(10,[62,32,19]),4,0.75,0.3),
@@ -733,10 +654,9 @@ const ROOM = (() => {
 
   // flat materials: [colour, roughness, metalness, glow]
   const PLAIN={ border:[0x480b10,0.95,0], dark:[0x140a08,0.9,0], brass:[0x9a6a2c,0.35,0.7], iron:[0x2a1d16,0.45,0.6], stone:[0xb58a68,0.8,0],
-    leaf:[0x1f3b1c,0.9,0], shopwall:[0x138a92,0.7,0], shopred:[0xb3231b,0.55,0], white:[0xf2eee4,0.6,0],
-    neonpink:[0xff3fa4,1,0,true], neoncyan:[0x35f2ff,1,0,true], lamp:[0xfff6dc,1,0,true], paint:[0x6d4a3a,0.8,0], skin:[0x8a5a44,0.8,0], flame:[0xffd9a0,1,0,true], shade:[0xffc478,1,0,true] };
+    leaf:[0x1f3b1c,0.9,0], paint:[0x6d4a3a,0.8,0], skin:[0x8a5a44,0.8,0], flame:[0xffd9a0,1,0,true], shade:[0xffc478,1,0,true] };
   // [x, y, z, colour, strength, reach]
-  const LIGHTS=[[0,5.2,-1.5,0xffa45c,34,20],[-7,4,-3.6,0xff9448,17,13],[7,4,-3.6,0xff9448,17,13],[0,2.4,-4.9,0xff9040,7,8],[0,4.8,5.5,0xff8c58,13,14], [0,3.1,-12,0xfff0dc,20,8.5]];
+  const LIGHTS=[[0,5.2,-1.5,0xffa45c,34,20],[-7,4,-3.6,0xff9448,17,13],[7,4,-3.6,0xff9448,17,13],[0,2.4,-4.9,0xff9040,7,8],[0,4.8,5.5,0xff8c58,13,14]];
   const AMBIENT=[0xf0a890,0x3a1610,0.6];
   return {build,textures,PLAIN,LIGHTS,AMBIENT};
 })();
@@ -797,95 +717,158 @@ function gripPose(i){
   const fit=new THREE.Matrix4().makeBasis(new THREE.Vector3(0,0,s),new THREE.Vector3(s,0,0),new THREE.Vector3(0,1,0));
   return new THREE.Quaternion().setFromAxisAngle(AXIS_X,0.6).multiply(new THREE.Quaternion().setFromRotationMatrix(fit));
 }
-// ---------- Cheese character ----------
+// ---------- Plush character ----------
 const toLinear=c=>c.map(v=>Math.pow(v,2.2));
-const cheeseMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.6});
-const stickMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.7,flatShading:true});
-function model(part,parent,material=cheeseMat){
+function geometry(part){
   const g=new THREE.BufferGeometry(), col=[];
   for(let i=0;i<part.col.length;i+=3) col.push(...toLinear(part.col.slice(i,i+3)));
   g.setAttribute('position',new THREE.Float32BufferAttribute(part.pos,3));
   g.setAttribute('normal',new THREE.Float32BufferAttribute(part.nor,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  g.setAttribute('rest',new THREE.Float32BufferAttribute(part.pos.slice(),3)); // keeps the fur still while arms bend
   g.setIndex(part.idx);
-  const m=new THREE.Mesh(g,material); parent.add(m); return m;
+  return g;
+}
+// Fur is drawn as a few thin "shells" just above the surface, each with fewer strands than the one below.
+const furMats=new Map();
+function furMaterial(out,cut,shade,density){
+  const key=[out,cut,shade,density].join();
+  if(furMats.has(key)) return furMats.get(key);
+  const m=new THREE.MeshLambertMaterial({vertexColors:true});
+  m.onBeforeCompile=sh=>{
+    Object.assign(sh.uniforms,{uOut:{value:out},uCut:{value:cut},uShade:{value:shade},uDensity:{value:density}});
+    sh.vertexShader='attribute vec3 rest;\nvarying vec3 vRest;\nuniform float uOut;\n'+sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvRest=rest; transformed+=normalize(normal)*uOut;');
+    sh.fragmentShader='varying vec3 vRest;\nuniform float uCut,uShade,uDensity;\n'+sh.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\nif(uCut>0.0 && fract(sin(dot(floor(vRest*uDensity),vec3(12.9898,78.233,37.719)))*43758.5453)<uCut) discard;\ndiffuseColor.rgb*=uShade;');
+  };
+  furMats.set(key,m); return m;
+}
+// size is the scale the mesh is drawn at, so strands look the same on small hands and the big body
+function furred(geo,parent,length,shells,size=1,list){
+  const density=170*size, base=new THREE.Mesh(geo,furMaterial(0,0,0.88,density)); parent.add(base);
+  for(let i=1;i<=shells;i++){
+    const f=i/shells, s=new THREE.Mesh(geo,furMaterial(length*f/size,0.25+0.55*f,0.9+0.35*f,density));
+    s.frustumCulled=false; base.add(s); list?.push(s);
+  }
+  return base;
+}
+const smoothMat=new THREE.MeshLambertMaterial({vertexColors:true});
+// shapes are built once and shared; detail 1 is you, bigger numbers are lighter meshes for other players
+const built=new Map();
+function shapes(k){
+  if(built.has(k)) return built.get(k);
+  const b=PLUSH.body(k);
+  const s={ long:geometry(b.long), short:geometry(b.short), nose:geometry(b.nose), smile:geometry(b.smile), cheeks:[-1,1].map(s=>geometry(PLUSH.cheek(k,s))),
+    palm:geometry(PLUSH.palm(k)), near:geometry(PLUSH.segment(0.115,0.049,0.045)), far:geometry(PLUSH.segment(0.09,0.045,0.04)),
+    thumbNear:geometry(PLUSH.segment(0.115,0.051,0.047)), thumbFar:geometry(PLUSH.segment(0.09,0.047,0.042)) };
+  built.set(k,s); return s;
 }
 // thumb, index and middle finger, each with two joints
-function makeHand(side){
+function makeHand(side,S,shells,list){
   const g=new THREE.Group(); g.scale.setScalar(0.37);
-  model(CHEESE.palm(side),g,stickMat);
-  const finger=(x,z,yaw,r)=>{
+  const soft=(geo,parent)=>furred(geo,parent,0.006,shells,0.37,list);
+  soft(S.palm,g);
+  const finger=(x,z,yaw,near,far)=>{
     const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; g.add(base);
-    const a=new THREE.Group(); base.add(a); model(CHEESE.segment(0.115,r,r*0.9),a,stickMat);
-    const b=new THREE.Group(); b.position.z=-0.115; a.add(b); model(CHEESE.segment(0.09,r*0.9,r*0.75),b,stickMat);
+    const a=new THREE.Group(); base.add(a); soft(near,a);
+    const b=new THREE.Group(); b.position.z=-0.115; a.add(b); soft(far,b);
     return [a,b];
   };
-  const thumb=finger(-side*0.066,0.012,side*0.9,0.043);
-  const index=finger(-side*0.047,-0.056,side*0.1,0.041);
-  const middle=finger(side*0.047,-0.056,-side*0.1,0.041);
+  const thumb=finger(-side*0.075,0.012,side*0.9,S.thumbNear,S.thumbFar);
+  const index=finger(-side*0.05,-0.056,side*0.1,S.near,S.far);
+  const middle=finger(side*0.05,-0.056,-side*0.1,S.near,S.far);
   g.userData.pose=(f)=>{ // f = {index, grip, thumb}, each 0..1
     const curl=([a,b],v)=>{ a.rotation.x=-v*1.2; b.rotation.x=-v*1.4; };
     curl(thumb,f.thumb*0.7); curl(index,f.index); curl(middle,f.grip);
   };
   return g;
 }
-const jiggle={value:new THREE.Vector3()}, jiggleVel=new THREE.Vector3(), lastHead=new THREE.Vector3();
-cheeseMat.onBeforeCompile=sh=>{
-  sh.uniforms.uJiggle=jiggle;
-  sh.vertexShader='uniform vec3 uJiggle;\n'+sh.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\nfloat w=abs(position.y+0.18)/0.47; transformed.xz+=uJiggle.xz*w*w; transformed.y+=uJiggle.y*w;');
-};
-const BACK=0.1;
+// button eyes: the disc is sewn on, the cross stitch looks around
+const eyeParts={ disc:new THREE.CylinderGeometry(0.041,0.043,0.014,24), rim:new THREE.TorusGeometry(0.034,0.006,8,24), bar:new THREE.BoxGeometry(0.046,0.011,0.006),
+  yellow:new THREE.MeshLambertMaterial({color:0xf0b414}), black:new THREE.MeshLambertMaterial({color:0x17161a}), white:new THREE.MeshLambertMaterial({color:0xeeeae0}) };
+function makeEye(parent,x,face,stitch){
+  const eye=new THREE.Group(); eye.position.set(x,0.022,-0.167); eye.rotation.y=-x*2.2; parent.add(eye);
+  mesh(eyeParts.disc,face,eye).rotation.x=Math.PI/2;
+  mesh(eyeParts.rim,face,eye,0,0,-0.007);
+  const cross=new THREE.Group(); cross.position.z=-0.012; eye.add(cross);
+  for(const a of [1,-1]) mesh(eyeParts.bar,stitch,cross).rotation.z=a*Math.PI/4;
+  return cross;
+}
+const mouthBall=new THREE.SphereGeometry(1,20,14), mouthDark=new THREE.MeshBasicMaterial({color:0x2a0808}), tongue=new THREE.MeshBasicMaterial({color:0xd8566b});
 function makeMouth(parent){
-  const g=new THREE.Group(); g.position.set(0,-0.17,-0.101); parent.add(g);
-  const disc=(rx,ry,color,y,z)=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color,roughness:0.6})); m.scale.set(rx,ry,0.008); m.position.set(0,y,z); g.add(m); };
-  disc(0.075,0.065,0x1a0505,0,0); disc(0.045,0.024,0xff6f86,-0.032,-0.006);
+  const g=new THREE.Group(); g.position.set(0,-0.09,-0.183); parent.add(g);
+  const disc=(rx,ry,mat,y,z)=>{ const m=mesh(mouthBall,mat,g,0,y,z); m.scale.set(rx,ry,0.008); };
+  disc(0.038,0.03,mouthDark,0,0); disc(0.023,0.012,tongue,-0.014,-0.004);
   g.visible=false; return g;
 }
-function makeCheese(){
+const BACK=0.1;
+function makeCharacter(detail,shellCount){
+  const S=shapes(detail), fur=[];
   const root=new THREE.Group();
   const head=new THREE.Group(); root.add(head); const body=new THREE.Group(); body.position.z=BACK; head.add(body);
-  const meshes=CHEESE.head().map(p=>model(p,body)), lips=meshes[meshes.length-1], mouth=makeMouth(body);
-  const torso=new THREE.Group(); root.add(torso); CHEESE.torso().forEach(p=>model(p,torso));
-  const arms=[-1,1].map(s=>{ const m=model(CHEESE.arm([0,0,0],[s*0.4,0,0],[0,-1,0]),root,stickMat); m.frustumCulled=false; return m; });
-  const hands=[-1,1].map(s=>{ const h=makeHand(s); root.add(h); return h; });
-  return {root,head,torso,arms,hands,lips,mouth};
+  furred(S.long,body,0.017,shellCount,1,fur); furred(S.short,body,0.005,Math.min(2,shellCount),1,fur);
+  mesh(S.nose,smoothMat,body);
+  const lips=mesh(S.smile,smoothMat,body), mouth=makeMouth(body);
+  // as on the model sheet: yellow button on its right, black button on its left
+  const eyes=[makeEye(body,0.055,eyeParts.yellow,eyeParts.black), makeEye(body,-0.055,eyeParts.black,eyeParts.white)];
+  const cheeks=[-1,1].map(s=>{ const g=new THREE.Group(); g.userData.home=new THREE.Vector3(s*0.098,-0.53,0.128); g.position.copy(g.userData.home); body.add(g);
+    furred(S.cheeks[s>0?1:0],g,0.017,shellCount,1,fur); return g; });
+  const arms=[-1,1].map(s=>{ const geo=geometry(PLUSH.arm([0,0,0],[s*0.4,0,0],[0,-1,0],s)); const m=furred(geo,root,0.015,shellCount,1,fur); m.frustumCulled=false; return m; });
+  const hands=[-1,1].map(s=>{ const h=makeHand(s,S,shellCount,fur); root.add(h); return h; });
+  return {root,head,arms,hands,lips,mouth,eyes,cheeks,fur,wag:null};
 }
 // Positions are in world space. Head, body and shoulders share one rotation. Set hand rotations first.
-function placeCheese(r,head,yaw,pitch,roll,hands){
+function placeCharacter(r,head,yaw,pitch,roll,hands){
   const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,roll,'YXZ'));
   const onBody=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(q).add(head);
   r.head.position.copy(head); r.head.quaternion.copy(q);
-  r.torso.position.copy(onBody(0,-0.4,0)); r.torso.quaternion.copy(q);
   const c=Math.cos(yaw), n=Math.sin(yaw);
   const inv=q.clone().invert();
+  // keep hands out of the head and tummy
   hands=hands.map(h=>{
-    const p=h.clone().sub(head).applyQuaternion(inv), m=0.07, z=p.z-BACK;
-    const half=Math.min(0.43,0.36*(p.y+0.65)/0.84)+m, deep=0.095+m;
-    if(p.y<-0.65-m || p.y>0.31 || Math.abs(p.x)>=half || Math.abs(z)>=deep) return h;
-    if(half-Math.abs(p.x) < deep-Math.abs(z)) p.x=Math.sign(p.x||1)*half; else p.z=BACK+(z>0?deep:-deep);
-    return p.applyQuaternion(q).add(head);
+    const p=h.clone().sub(head).applyQuaternion(inv);
+    for(const [y,rx,ry,rz] of [[0,0.21,0.2,0.2],[-0.39,0.25,0.3,0.2]]){
+      const d=Math.hypot(p.x/rx,(p.y-y)/ry,(p.z-BACK)/rz);
+      if(d<1 && d>0.001){ p.x/=d; p.y=y+(p.y-y)/d; p.z=BACK+(p.z-BACK)/d; return p.applyQuaternion(q).add(head); }
+    }
+    return h;
   });
   r.arms.forEach((arm,i)=>{
     const s=i?1:-1;
-    const at=onBody(0.145*s,-0.24,BACK), shoulder=[at.x,at.y,at.z];
-    const wrist=new THREE.Vector3(0,0,0.03).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
-    const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the cheese
-    const p=CHEESE.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide);
+    const at=onBody(0.165*s,-0.25,BACK), shoulder=[at.x,at.y,at.z];
+    const wrist=new THREE.Vector3(0,0,0.028).applyQuaternion(r.hands[i].quaternion).add(hands[i]);
+    const elbowSide=[c*s+n*0.1, -0.3, -n*s+c*0.1]; // elbows bend outward, clear of the body
+    const p=PLUSH.arm(shoulder,[wrist.x,wrist.y,wrist.z],elbowSide,s);
     for(const [name,data] of [['position',p.pos],['normal',p.nor]]){
-      const at=arm.geometry.getAttribute(name); at.array.set(data); at.needsUpdate=true;
+      const a=arm.geometry.getAttribute(name); a.array.set(data); a.needsUpdate=true;
     }
     r.hands[i].position.copy(hands[i]);
+  });
+}
+// ---------- Jiggle: only the butt, each cheek on its own spring ----------
+function jiggleButt(r,dt){
+  const step=Math.min(dt,0.033), inv=r.head.quaternion.clone().invert();
+  r.wag||=r.cheeks.map(()=>({p:null,v:new THREE.Vector3()}));
+  r.cheeks.forEach((cheek,i)=>{
+    const home=cheek.userData.home, rest=home.clone(); rest.z+=BACK; rest.applyQuaternion(r.head.quaternion).add(r.head.position);
+    const w=r.wag[i];
+    if(!w.p || w.p.distanceTo(rest)>0.6){ w.p=rest.clone(); w.v.set(0,0,0); }
+    w.v.addScaledVector(rest.clone().sub(w.p),(i?150:180)*step).multiplyScalar(Math.exp(-6*step));
+    w.p.addScaledVector(w.v,step);
+    const off=w.p.clone().sub(rest).clampLength(0,0.075); w.p.copy(rest).add(off); off.applyQuaternion(inv);
+    cheek.position.copy(home).add(off);
+    const squash=Math.max(-0.18,Math.min(0.18,off.y*2.2)); cheek.scale.set(1-squash*0.5,1+squash,1-squash*0.5);
   });
 }
 
 // ---------- Player ----------
 const SPAWN={x:-0.7+(Math.random()-0.5)*0.2, z:-5.3};
 const me=makePlayer(SPAWN.x,0,SPAWN.z);
-const mine=makeCheese(); scene.add(mine.root);
+const mine=makeCharacter(1,3); scene.add(mine.root);
 // your head and body are on layer 3: the mirror sees them, your own eyes do not
 const MIRROR_ONLY=3;
-[mine.head,mine.torso].forEach(part=>part.traverse(o=>o.layers.set(MIRROR_ONLY)));
+mine.head.traverse(o=>o.layers.set(MIRROR_ONLY));
 const mirror=new Reflector(new THREE.PlaneGeometry(4,2.5),{textureWidth:1024,textureHeight:640,color:0xbbbbbb});
 mirror.position.set(0,1.46,9.88); mirror.rotation.y=Math.PI; mirror.camera.layers.enable(MIRROR_ONLY); scene.add(mirror);
 
@@ -895,15 +878,17 @@ function buzz(hand){
   });
 }
 
-// ---------- Jiggle ----------
-function wobble(dt,head,yaw){
-  const move=head.clone().sub(lastHead).divideScalar(dt); lastHead.copy(head);
-  if(move.length()>20) move.set(0,0,0);
-  // spring: the cheese lags behind your movement, then wobbles back
-  const target=move.clone().multiplyScalar(-0.018).applyAxisAngle(UP,-yaw).clampLength(0,0.11);
-  jiggleVel.addScaledVector(target.sub(jiggle.value),180*dt).multiplyScalar(Math.exp(-6*dt));
-  jiggle.value.addScaledVector(jiggleVel,dt).clampLength(0,0.14);
+// ---------- Eyes ----------
+// The headset can't track real eyes, so the buttons lead your turns and glance around on their own.
+const eyeLook={x:0,y:0,gx:0,gy:0,wait:2,yaw:0,pitch:0};
+function moveEyes(dt,yaw,pitch){
+  const e=eyeLook, turned=Math.atan2(Math.sin(yaw-e.yaw),Math.cos(yaw-e.yaw))/dt, tipped=(pitch-e.pitch)/dt; e.yaw=yaw; e.pitch=pitch;
+  if((e.wait-=dt)<=0){ e.wait=1+Math.random()*2.5; const rest=Math.random()<0.4; e.gx=rest?0:Math.random()*1.6-0.8; e.gy=rest?0:Math.random()*1.0-0.5; }
+  const clamp=v=>Math.max(-1,Math.min(1,v)), k=Math.min(1,dt*14);
+  e.x+=(clamp(e.gx-turned*0.6)-e.x)*k; e.y+=(clamp(e.gy+tipped*0.6)-e.y)*k;
+  setEyes(mine,e.x,e.y);
 }
+const setEyes=(r,x,y)=>r.eyes.forEach(c=>{ c.position.x=x*0.013; c.position.y=y*0.013; });
 
 // ---------- Microphone ----------
 let micStream=null, analyser=null, mouthOpen=0; const wave=new Float32Array(512);
@@ -927,174 +912,6 @@ function talk(dt,r){
   const open=mouthOpen>0.06;
   r.lips.visible=!open; r.mouth.visible=open;
   r.mouth.scale.set(0.7+0.5*mouthOpen,0.25+1.15*mouthOpen,1);
-  const w=0.01/0.47; r.mouth.position.set(jiggle.value.x*w*w,-0.17,-0.101+jiggle.value.z*w*w);
-}
-
-// ---------- Cheese webs ----------
-const N=28, SIDES=6;
-const gooMat=new THREE.MeshStandardMaterial({color:0xffd21f,emissive:0x5a3d00,roughness:0.25});
-function makeStrand(){
-  const pos=new Float32Array(N*SIDES*3), idx=[];
-  for(let i=0;i<N-1;i++) for(let j=0;j<SIDES;j++){
-    const a=i*SIDES+j, b=i*SIDES+(j+1)%SIDES; idx.push(a,b,a+SIDES, b,b+SIDES,a+SIDES);
-  }
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.BufferAttribute(pos,3)); geo.setIndex(idx);
-  const m=new THREE.Mesh(geo,gooMat); m.frustumCulled=false; m.visible=false; scene.add(m);
-  const splat=new THREE.Group(); splat.visible=false; scene.add(splat);
-  const ball=new THREE.SphereGeometry(1,10,8);
-  [[0,0,0.11],[0.09,0.03,0.055],[-0.07,0.07,0.05],[-0.05,-0.085,0.06],[0.06,-0.07,0.04]].forEach(([x,y,size])=>{
-    const blob=new THREE.Mesh(ball,gooMat); blob.position.set(x,y,0); blob.scale.set(size,size,size*0.4); splat.add(blob);
-  });
-  return {mesh:m,splat,state:'off',t:0,pts:Array.from({length:N},()=>new THREE.Vector3()),old:Array.from({length:N},()=>new THREE.Vector3()),tip:new THREE.Vector3()};
-}
-const strands=[makeStrand(),makeStrand()], webHeld=[false,false];
-function shoot(i,wrist,dir){
-  const w=strands[i], hit=aim(V(wrist.x,wrist.y,wrist.z),V(dir.x,dir.y,dir.z),CFG.webRange);
-  w.hit=hit; w.state='fly'; w.t=0; w.splat.visible=false; w.mesh.visible=true;
-  w.end=hit?new THREE.Vector3(hit.point.x,hit.point.y,hit.point.z):wrist.clone().addScaledVector(dir,7);
-  w.flight=Math.max(0.06,wrist.distanceTo(w.end)/55);
-  w.pts.forEach((p,k)=>{ p.copy(wrist); w.old[k].copy(wrist); });
-}
-// A released web is handed to the "fallen" list, so it can crumble while you fire a new one.
-const fallen=[], crumbGeo=new THREE.IcosahedronGeometry(0.018,0);
-const crumbs=Array.from({length:90},()=>{ const m=new THREE.Mesh(crumbGeo,gooMat); m.visible=false; scene.add(m); return {m,v:0,life:0}; });
-let nextCrumb=0;
-function release(i){
-  me.ropes[i]=null;
-  const w=strands[i]; if(w.state==='off') return;
-  // a missed web simply disappears when you let go
-  if(!w.hit){ w.state='off'; w.mesh.visible=false; return; }
-  w.t=0; w.state='fall'; w.dieAt=Array.from({length:N},()=>1.2+Math.random()*3.3); w.gone=new Array(N).fill(false); w.drop=0;
-  fallen.push(w); strands[i]=makeStrand();
-}
-function updateFallen(dt){
-  const step=Math.min(dt,0.025), d=new THREE.Vector3();
-  for(let f=fallen.length-1;f>=0;f--){
-    const w=fallen[f]; w.t+=dt;
-    for(let k=0;k<N;k++){
-      const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.98, vy=(p.y-o.y)*0.98, vz=(p.z-o.z)*0.98;
-      o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
-    }
-    for(let n=0;n<5;n++) for(let k=0;k<N-1;k++){
-      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
-      const l=d.length()||1e-6; if(l<=w.rest) continue;
-      d.multiplyScalar(0.5*(l-w.rest)/l); p.add(d); q.sub(d);
-    }
-    // land on floors and boxes and stick there
-    for(let k=0;k<N;k++){
-      const p=w.pts[k], hit=pushOut(V(p.x,p.y,p.z),0.012);
-      if(hit.normal){ p.set(hit.pos.x,hit.pos.y,hit.pos.z); w.old[k].copy(p); }
-    }
-    // bits break off one by one
-    for(let k=0;k<N;k++) if(!w.gone[k] && w.t>w.dieAt[k]){
-      w.gone[k]=true;
-      const c=crumbs[nextCrumb++%crumbs.length]; c.m.position.copy(w.pts[k]); c.m.visible=true; c.v=0; c.life=1.4;
-    }
-    if(w.splat.visible){
-      w.drop+=7*dt; w.splat.position.y=Math.max(0.02,w.splat.position.y-w.drop*dt);
-      w.splat.scale.setScalar(Math.max(0,1-w.t/4));
-    }
-    drawStrand(w,f,k=>w.gone[k]?0:Math.max(0,1-Math.max(0,w.t-1)/(w.dieAt[k]-0.8)*0.6),0);
-    if(w.t>4.6){ scene.remove(w.mesh,w.splat); w.mesh.geometry.dispose(); fallen.splice(f,1); }
-  }
-  for(const c of crumbs){
-    if(c.life<=0) continue;
-    c.life-=dt; c.v-=7*dt; c.m.position.y+=c.v*dt;
-    const hit=pushOut(V(c.m.position.x,c.m.position.y,c.m.position.z),0.01);
-    if(hit.normal){ c.m.position.set(hit.pos.x,hit.pos.y,hit.pos.z); c.v=0; }
-    c.m.scale.setScalar(Math.max(0,c.life/1.4)); if(c.life<=0) c.m.visible=false;
-  }
-}
-// build the gooey tube: thinner when stretched, with travelling blobs and a corkscrew while firing
-function drawStrand(w,i,size,curl){
-  const at=w.mesh.geometry.getAttribute('position'), tan=new THREE.Vector3(), u=new THREE.Vector3(), v=new THREE.Vector3(), c=new THREE.Vector3();
-  for(let k=0;k<N;k++){
-    const f=k/(N-1);
-    tan.subVectors(w.pts[Math.min(N-1,k+1)],w.pts[Math.max(0,k-1)]).normalize();
-    u.crossVectors(tan,Math.abs(tan.y)<0.9?UP:AXIS_X).normalize(); v.crossVectors(tan,u);
-    const phase=f*26-w.t*34, wig=curl*Math.sin(f*Math.PI);
-    c.copy(w.pts[k]).addScaledVector(u,Math.sin(phase)*wig).addScaledVector(v,Math.cos(phase)*wig);
-    const radius=0.011*size(k)*(1+0.6*Math.pow(Math.max(0,Math.sin(f*19+i*2-performance.now()*0.003)),6));
-    for(let j=0;j<SIDES;j++){
-      const q=j/SIDES*Math.PI*2, x=Math.cos(q)*radius, y=Math.sin(q)*radius;
-      at.setXYZ(k*SIDES+j,c.x+u.x*x+v.x*y,c.y+u.y*x+v.y*y,c.z+u.z*x+v.z*y);
-    }
-  }
-  at.needsUpdate=true; w.mesh.geometry.computeVertexNormals();
-}
-// A missed web stays on your wrist and hangs, draping over whatever is below.
-function updateLimp(w,i,dt,wrist){
-  const step=Math.min(dt,0.025), d=new THREE.Vector3();
-  for(let k=1;k<N;k++){
-    const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.97, vy=(p.y-o.y)*0.97, vz=(p.z-o.z)*0.97;
-    o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
-  }
-  for(let n=0;n<14;n++){
-    w.pts[0].copy(wrist);
-    for(let k=0;k<N-1;k++){
-      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
-      const l=d.length()||1e-6; if(l<=w.rest) continue;
-      d.multiplyScalar((l-w.rest)/l);
-      if(k===0) q.sub(d); else { p.addScaledVector(d,0.5); q.addScaledVector(d,-0.5); }
-    }
-  }
-  for(let k=1;k<N;k++){
-    const p=w.pts[k], hit=pushOut(V(p.x,p.y,p.z),0.012);
-    if(hit.normal){ p.set(hit.pos.x,hit.pos.y,hit.pos.z); w.old[k].lerp(p,0.5); }
-  }
-  drawStrand(w,i,()=>1,0);
-}
-function updateWeb(i,dt,wrist,head){
-  const w=strands[i]; if(w.state==='off') return;
-  w.t+=dt;
-  if(w.state==='limp') return updateLimp(w,i,dt,wrist);
-  if(w.state==='fly'){
-    const f=Math.min(1,w.t/w.flight);
-    w.tip.lerpVectors(wrist,w.end,f);
-    if(f>=1){
-      if(!w.hit){ w.state='limp'; w.t=0; w.rest=wrist.distanceTo(w.tip)/(N-1); }
-      else {
-        w.state='stuck'; w.t=0; attachWeb(me,i,w.hit.point,head); buzz(i);
-        const n=w.hit.normal; w.splat.position.copy(w.end).addScaledVector(new THREE.Vector3(n.x,n.y,n.z),0.015);
-        w.splat.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(n.x,n.y,n.z)); w.splat.visible=true;
-        // twang: send a wave down the line
-        for(let k=1;k<N-1;k++) w.old[k].y+=Math.sin(k/(N-1)*Math.PI*3)*0.07;
-      }
-    }
-  }
-  if(w.state==='limp') return;
-  // splat pops out with a bounce
-  if(w.splat.visible) w.splat.scale.setScalar(1+Math.sin(w.t*28)*Math.exp(-w.t*9)*0.9);
-
-  // rope simulation (verlet)
-  const a=wrist, b=w.state==='fly'?w.tip:w.end;
-  const span=a.distanceTo(b), rope=me.ropes[i];
-  let rest=span/(N-1);
-  if(w.state==='fly') rest*=1.08;
-  if(w.state==='stuck' && rope) rest=Math.max(span,Math.min(rope.len,span*1.25))/(N-1);
-  w.rest=rest;
-  const step=Math.min(dt,0.025);
-  for(let k=0;k<N;k++){
-    const p=w.pts[k], o=w.old[k], vx=(p.x-o.x)*0.97, vy=(p.y-o.y)*0.97, vz=(p.z-o.z)*0.97;
-    o.copy(p); p.x+=vx; p.y+=vy-7*step*step; p.z+=vz;
-  }
-  const d=new THREE.Vector3();
-  for(let n=0;n<14;n++){
-    w.pts[0].copy(a);
-    w.pts[N-1].copy(b);
-    for(let k=0;k<N-1;k++){
-      const p=w.pts[k], q=w.pts[k+1]; d.subVectors(q,p);
-      const l=d.length()||1e-6; if(l<=rest) continue;
-      d.multiplyScalar((l-rest)/l);
-      const pinP=k===0, pinQ=k===N-2;
-      if(!pinP) p.addScaledVector(d,pinQ?1:0.5);
-      if(!pinQ) q.addScaledVector(d,pinP?-1:-0.5);
-    }
-  }
-  const curl=w.state==='fly'?0.09*(1-w.t/w.flight):0.04*Math.exp(-w.t*7);
-  const thin=Math.max(0.65,Math.min(1.25,rest*(N-1)/(span||1)));
-  drawStrand(w,i,k=>thin*(k===N-1&&w.state==='fly'?3:1),curl);
 }
 
 // ---------- Name tags (seen by players and in mirrors, never by the camera) ----------
@@ -1366,8 +1183,7 @@ function makeSound(ctx){
   // a hand or body landing: every one is a little different
   function step(surface,loud=1){
     const t=ctx.currentTime, v=0.9+Math.random()*0.2;
-    if(surface==='tile'){ hiss(t,'bandpass',4200*v,3,0.3*loud,0.04); tone(out,t,2300*v,2250*v,0.2*loud,0.09); tone(out,t,3550*v,3500*v,0.09*loud,0.06); tone(out,t,320*v,180,0.3*loud,0.05,'triangle'); }
-    else if(surface==='carpet'){ hiss(t,'lowpass',650*v,0.5,0.55*loud,0.13); tone(out,t,95*v,55,0.25*loud,0.11); }
+    if(surface==='carpet'){ hiss(t,'lowpass',650*v,0.5,0.55*loud,0.13); tone(out,t,95*v,55,0.25*loud,0.11); }
     else { hiss(t,'bandpass',1900*v,1.2,0.35*loud,0.035); tone(out,t,210*v,130*v,0.55*loud,0.12,'triangle'); tone(out,t,480*v,420*v,0.18*loud,0.07); }
   }
   function tick(){ tone(out,ctx.currentTime,900,600,0.22,0.05); }
@@ -1378,24 +1194,7 @@ function makeSound(ctx){
   const CHORDS=[[45,60,64,67],[50,60,65,69],[43,59,62,66],[48,59,64,67],[41,57,60,64],[47,57,62,65],[40,56,59,62],[45,57,60,64]];
   const TUNE=[[76,0,72],[74,0,77],[74,71,0],[72,0,0],[72,69,72],[74,0,71],[68,0,71],[69,0,0]];
   let next=0, bar=0;
-  const shopBus=ctx.createGain(); shopBus.gain.value=0; shopBus.connect(out);
-  const EIGHTH=0.234; let beat=0, soon=0, inside=false; // 128 beats a minute
-  const ROOTS=[45,41,48,43], HOOK=[76,0,76,79,0,81,79,76, 72,0,72,76,0,77,76,72, 79,0,79,84,0,83,79,76, 74,0,79,83,0,81,79,74];
-  function dance(){
-    if(soon<ctx.currentTime) soon=ctx.currentTime+0.05;
-    while(soon<ctx.currentTime+0.3){
-      const i=beat%32, root=ROOTS[Math.floor(i/8)];
-      if(i%2===0) tone(shopBus,soon,150,45,0.7,0.16);
-      else tone(shopBus,soon,7000,6000,0.05,0.04,'square');
-      if(i%4===2) tone(shopBus,soon,330,180,0.25,0.1,'triangle');
-      tone(shopBus,soon,hz(root+(i%2?12:0)),hz(root+(i%2?12:0)),0.16,EIGHTH*0.8,'sawtooth');
-      if(HOOK[i]) tone(shopBus,soon,hz(HOOK[i]),hz(HOOK[i]),0.09,EIGHTH*0.9,'square');
-      soon+=EIGHTH; beat++;
-    }
-  }
-  function music(shop=false){
-    if(shop!==inside){ inside=shop; musicBus.gain.setTargetAtTime(shop?0:0.35,ctx.currentTime,0.25); shopBus.gain.setTargetAtTime(shop?0.4:0,ctx.currentTime,0.25); }
-    if(shop) return dance();
+  function music(){
     if(next<ctx.currentTime) next=ctx.currentTime+0.1;
     while(next<ctx.currentTime+0.6){
       const [bass,...chord]=CHORDS[bar%8];
@@ -1414,7 +1213,7 @@ function startSound(){ // browsers only allow audio after a click or key press
   if(sound.ctx.state!=='running') sound.ctx.resume();
 }
 // which floor is under this spot: the rug, or wood
-const surfaceAt=p=>p.y<0.12 && p.z<-9.6 ? 'tile' : p.y<0.12 && Math.abs(p.x)<7.3 && p.z>-2.65 && p.z<9.05 ? 'carpet' : 'wood';
+const surfaceAt=p=>p.y<0.12 && Math.abs(p.x)<7.3 && p.z>-2.65 && p.z<9.05 ? 'carpet' : 'wood';
 
 // ---------- Online: names, the desk computer, the player list and the other players ----------
 const remember=(k,v)=>{ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v); }catch(e){ return null; } };
@@ -1428,12 +1227,6 @@ nameBox.style.cssText='position:fixed;left:50%;top:188px;transform:translateX(-5
 nameBox.onchange=()=>setMyName(nameBox.value);
 document.body.append(nameBox);
 
-// ---------- Pizza shop: toppings you can buy and wear, paid with Pizza Bucks ----------
-const PRICE=200, ITEMS=['Pepperoni','Pineapple','Mushrooms'];
-// saved on this headset
-const wallet=(()=>{ const w={bucks:500,owned:0,worn:0};
-  try{ const s=JSON.parse(remember('scrapShop')); if(s&&Number.isFinite(s.bucks)&&s.bucks>=0) Object.assign(w,{bucks:s.bucks,owned:s.owned&7,worn:s.worn&s.owned&7}); }catch(e){}
-  return w; })();
 function canvasPanel(w,h,pw,ph,parent,x,y,z,ry=0){
   const c=document.createElement('canvas'); c.width=pw; c.height=ph;
   const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
@@ -1488,12 +1281,11 @@ function drawScreen(){
   g.fillText(draft+'_',320,202);
   g.fillStyle='#e8eefc'; g.font='26px system-ui';
   g.fillText(tab==='name'?'Type a new name, then press ENTER':'ENTER joins it. PUBLIC finds a lobby.',320,280);
-  g.fillStyle='#ffd54a'; g.fillText('Pizza Bucks: '+wallet.bucks,320,385);
   g.fillStyle='#8fe38f'; g.fillText(net.status+(net.room?'  -  '+net.players().length+'/'+NET.max:''),320,350);
   screen.tex.needsUpdate=true;
 }
 // player list: one behind the desk, a copy beside the mirror
-const board=canvasPanel(1.7,1.15,680,460,scene,-2.75,2.42,-6.75);
+const board=canvasPanel(1.7,1.15,680,460,scene,PC.x,2.42,-6.75);
 const board2=mesh(new THREE.PlaneGeometry(1.7,1.15),board.mesh.material,scene,-3.1,1.75,9.88); board2.rotation.y=Math.PI;
 function drawBoard(){
   const g=board.g, list=net.room?net.players():[];
@@ -1521,69 +1313,35 @@ function touchComputer(tips){
 }
 
 // ---------- The other players ----------
-// Lighter meshes than your own character, shared between everyone, so 19 of them stay smooth.
-const flatMat=new THREE.MeshLambertMaterial({vertexColors:true});
-function merge(parts){
-  const out={pos:[],nor:[],col:[],idx:[]};
-  for(const p of parts){ const base=out.pos.length/3; for(const k of ['pos','nor','col']) for(const v of p[k]) out[k].push(v); for(const v of p.idx) out.idx.push(v+base); }
-  return out;
-}
-const geometryOf=part=>model(part,scratch,flatMat).geometry, scratch=new THREE.Group();
-let shared=null;
-function sharedParts(){
-  if(shared) return shared;
-  const finger=r=>{ const far=CHEESE.segment(0.09,r*0.9,r*0.75), pos=far.pos.slice();
-    for(let i=2;i<pos.length;i+=3) pos[i]-=0.115;
-    return geometryOf(merge([CHEESE.segment(0.115,r,r*0.9),{...far,pos}])); };
-  shared={ head:geometryOf(merge(CHEESE.head(2.2))), palms:[-1,1].map(s=>geometryOf(CHEESE.palm(s))), thumb:finger(0.043), finger:finger(0.041),
-    web:new THREE.CylinderGeometry(0.008,0.008,1,5), mouth:new THREE.SphereGeometry(1,12,8), lips:new THREE.MeshBasicMaterial({color:0x1a0505}) };
-  return shared;
-}
+// Lighter meshes than your own character, sharing shapes, so 19 of them stay smooth.
 function makeRemote(){
-  const S=sharedParts(), root=new THREE.Group(); scene.add(root);
-  const head=new THREE.Group(); root.add(head); const body=new THREE.Group(); body.position.z=BACK; head.add(body);
-  body.add(new THREE.Mesh(S.head,flatMat));
-  const mouth=mesh(S.mouth,S.lips,body,0,-0.17,-0.104); mouth.visible=false;
-  const torso=new THREE.Group(); root.add(torso);
-  const arms=[-1,1].map(s=>{ const m=model(CHEESE.arm([0,0,0],[s*0.4,0,0],[0,-1,0]),root,flatMat); m.frustumCulled=false; return m; });
-  const fingers=[];
-  const hands=[-1,1].map((side,i)=>{
-    const h=new THREE.Group(); h.scale.setScalar(0.37); root.add(h); h.add(new THREE.Mesh(S.palms[i],flatMat));
-    fingers.push([[-side*0.066,0.012,side*0.9,S.thumb],[-side*0.047,-0.056,side*0.1,S.finger],[side*0.047,-0.056,-side*0.1,S.finger]].map(([x,z,yaw,geo])=>{
-      const base=new THREE.Group(); base.position.set(x,0,z); base.rotation.y=yaw; h.add(base);
-      const f=new THREE.Mesh(geo,flatMat); base.add(f); return f; }));
-    return h;
-  });
-  const webs=[0,1].map(()=>{ const w=new THREE.Mesh(S.web,gooMat); w.visible=false; w.frustumCulled=false; root.add(w); return w; });
-  const tag=makeTag(); root.add(tag.sprite);
-  return {root,head,torso,arms,hands,fingers,mouth,webs,tag,toppings:[],now:null};
+  const r=makeCharacter(2.2,2); scene.add(r.root);
+  const tag=makeTag(); r.root.add(tag.sprite);
+  return Object.assign(r,{tag,now:null});
 }
 const remotes=new Map();
 function updateRemotes(dt){
   for(const [id,r] of remotes) if(!net.peers.has(id)){
-    scene.remove(r.root); r.arms.forEach(a=>a.geometry.dispose()); r.tag.dispose(); remotes.delete(id);
+    scene.remove(r.root); r.arms.forEach(a=>a.geometry.dispose()); // the other shapes are shared r.tag.dispose(); remotes.delete(id);
   }
   let built=false;
   for(const [id,p] of net.peers){
     let r=remotes.get(id);
     if(!r){ if(built) continue; built=true; remotes.set(id,r=makeRemote()); } // one new player per frame, to avoid a hitch
-    r.tag.set(p.name); dress(r.head.children[0],r.toppings,p.state[35]&7,flatMat);
+    r.tag.set(p.name);
     // glide toward the latest message
     const s=p.state, k=r.now?1-Math.exp(-14*dt):1; r.now||=s.slice();
     for(let i=0;i<s.length;i++){
       let d=s[i]-r.now[i]; if(i===3) d=Math.atan2(Math.sin(d),Math.cos(d));
-      r.now[i]+=i>=27?s[i]-r.now[i]:d*k;
+      r.now[i]+=d*k;
     }
     const n=r.now, head=new THREE.Vector3(n[0],n[1],n[2]);
     const hands=[0,1].map(i=>{ const o=6+i*7; r.hands[i].quaternion.set(n[o+3],n[o+4],n[o+5],n[o+6]).normalize(); return new THREE.Vector3(n[o],n[o+1],n[o+2]); });
-    placeCheese(r,head,n[3],n[4],n[5],hands);
-    r.fingers.forEach((list,i)=>{ const f=20+i*3; list[0].rotation.x=-n[f+2]*0.84; list[1].rotation.x=-n[f]*2.2; list[2].rotation.x=-n[f+1]*2.2; });
-    const open=n[26]; r.mouth.visible=open>0.06; r.mouth.scale.set(0.075*(0.7+0.5*open),0.065*(0.25+1.15*open),0.008);
-    r.webs.forEach((w,i)=>{
-      w.visible=!!s[33+i]; if(!w.visible) return;
-      const from=r.hands[i].position, along=new THREE.Vector3(s[27+i*3],s[28+i*3],s[29+i*3]).sub(from), length=along.length();
-      w.position.copy(from).addScaledVector(along,0.5); w.scale.set(1,Math.max(0.01,length),1); w.quaternion.setFromUnitVectors(UP,along.normalize());
-    });
+    placeCharacter(r,head,n[3],n[4],n[5],hands);
+    r.hands.forEach((hand,i)=>{ const f=20+i*3; hand.userData.pose({index:n[f],grip:n[f+1],thumb:n[f+2]}); });
+    const open=n[26]; r.mouth.visible=open>0.06; r.lips.visible=open<=0.06; r.mouth.scale.set(0.7+0.5*open,0.25+1.15*open,1);
+    setEyes(r,n[27],n[28]); jiggleButt(r,dt);
+    const close=camera.parent.localToWorld(camera.position.clone()).distanceTo(head)<3.5; r.fur.forEach(s=>s.visible=close); // fur only up close
     r.tag.sprite.position.set(head.x,head.y+0.45,head.z);
   }
 }
@@ -1595,102 +1353,12 @@ const round=v=>Math.round(v*1000)/1000;
 function sendMe(dt,head,look){
   if((sendClock+=dt)<0.1) return; sendClock=0;
   net.tick();
-  const webs=strands.map(w=>w.state==='stuck'?w.end:w.state==='fly'?w.tip:null);
   net.send([head.x,head.y,head.z,...look,
     ...mine.hands.flatMap(h=>[h.position.x,h.position.y,h.position.z,h.quaternion.x,h.quaternion.y,h.quaternion.z,h.quaternion.w]),
-    ...fingers.flatMap(f=>[f.index,f.grip,f.thumb]), mouthOpen,
-    ...webs.flatMap(p=>p?[p.x,p.y,p.z]:[0,0,0]), ...webs.map(p=>p?1:0), wallet.worn].map(round));
+    ...fingers.flatMap(f=>[f.index,f.grip,f.thumb]), mouthOpen, eyeLook.x, eyeLook.y].map(round));
 }
 function refreshScreens(){ if(net.changed===shownChange) return; shownChange=net.changed; drawScreen(); drawBoard(); }
 openTab('name');
-
-// flat slab cut from an outline, added to a part made of plain numbers
-function slab(part,outline,cx,cy,z0,z1,color){
-  const quad=(pts,n)=>{ const base=part.pos.length/3;
-    for(const p of pts){ part.pos.push(...p); part.nor.push(...n); part.col.push(...color); }
-    const [a,b,c]=pts, u=b.map((v,k)=>v-a[k]), v=c.map((q,k)=>q-a[k]);
-    const facing=(u[1]*v[2]-u[2]*v[1])*n[0]+(u[2]*v[0]-u[0]*v[2])*n[1]+(u[0]*v[1]-u[1]*v[0])*n[2];
-    part.idx.push(...(facing>=0?[base,base+1,base+2]:[base,base+2,base+1])); };
-  const pts=outline.map(([x,y])=>[cx+x,cy+y]), mx=pts.reduce((a,p)=>a+p[0],0)/pts.length, my=pts.reduce((a,p)=>a+p[1],0)/pts.length;
-  pts.forEach((p,i)=>{ const q=pts[(i+1)%pts.length];
-    for(const [z,nz] of [[z0,-1],[z1,1]]) quad([[mx,my,z],[p[0],p[1],z],[q[0],q[1],z]],[0,0,nz]);
-    let n=[q[1]-p[1],p[0]-q[0]]; if(n[0]*(p[0]-mx)+n[1]*(p[1]-my)<0) n=[-n[0],-n[1]]; const l=Math.hypot(...n)||1;
-    const side=[[p[0],p[1],z0],[q[0],q[1],z0],[q[0],q[1],z1],[p[0],p[1],z1]], normal=[n[0]/l,n[1]/l,0];
-    quad([side[0],side[1],side[2]],normal); quad([side[0],side[2],side[3]],normal); });
-}
-const circle=(r,n=14)=>Array.from({length:n},(_,i)=>[Math.cos(i/n*6.2832)*r,Math.sin(i/n*6.2832)*r]);
-// one topping piece; "out" is which way it sticks out of the slice (-1 front, 1 back)
-function piece(part,kind,x,y,surface,out,turn){
-  const c=Math.cos(turn), s=Math.sin(turn), spin=list=>list.map(([a,b])=>[a*c-b*s,a*s+b*c]);
-  const layer=(outline,low,high,color)=>slab(part,spin(outline),x,y,Math.min(surface+out*low,surface+out*high),Math.max(surface+out*low,surface+out*high),color);
-  if(kind===0){ layer(circle(0.047),-0.006,0.013,[0.72,0.09,0.06]); layer(circle(0.038),0.01,0.016,[0.85,0.17,0.09]);
-    for(const [a,b] of [[-0.015,0.012],[0.017,0.004],[-0.002,-0.019]]) layer(circle(0.007,6).map(([u,v])=>[u+a,v+b]),0.014,0.019,[0.5,0.03,0.03]); }
-  else if(kind===1){ layer([[-0.05,0.028],[0.05,0.028],[0.018,-0.032],[-0.018,-0.032]],-0.006,0.022,[1,0.8,0.05]);
-    layer([[-0.05,0.028],[0.05,0.028],[0.043,0.012],[-0.043,0.012]],0.02,0.027,[0.8,0.52,0.03]); }
-  else { const cap=Array.from({length:11},(_,i)=>{ const a=i/10*Math.PI; return [Math.cos(a)*0.052,Math.sin(a)*0.042]; });
-    layer(cap,-0.006,0.014,[0.86,0.76,0.62]); layer([[-0.017,-0.04],[0.017,-0.04],[0.014,0.002],[-0.014,0.002]],-0.006,0.012,[0.93,0.87,0.76]);
-    layer(cap.map(([a,b])=>[a*0.7,b*0.55+0.006]),0.012,0.017,[0.55,0.4,0.28]); }
-}
-// where each kind sits on the slice (the face stays clear), front then back
-const SPOTS=[
-  [[[-0.2,0.1],[0.2,0.09],[-0.09,-0.3],[0.05,-0.45]],[[-0.16,0.08],[0.11,-0.05],[-0.07,-0.19],[0.02,-0.49]]],
-  [[[-0.08,0.13],[0.21,-0.04],[0.09,-0.29],[-0.07,-0.41]],[[0.14,0.11],[-0.13,-0.06],[0.14,-0.19],[-0.08,-0.44]]],
-  [[[0.08,0.14],[-0.2,-0.04],[0.14,-0.14],[-0.02,-0.34]],[[-0.01,0.1],[0.2,0.0],[0.0,-0.14],[0.09,-0.43]]]];
-const toppingParts=SPOTS.map((sides,kind)=>{ const part={pos:[],nor:[],col:[],idx:[]};
-  sides.forEach((list,back)=>list.forEach(([x,y],i)=>piece(part,kind,x,y,back?0.095:-0.095,back?1:-1,(i*2.3+kind)%1.4-0.7)));
-  return part; });
-// put toppings on a character; "bits" says which ones
-function dress(body,list,bits,material,layer){
-  for(let k=0;k<3;k++){
-    if((bits>>k&1) && !list[k]){ list[k]=model(toppingParts[k],body,material); if(layer) list[k].layers.set(layer); }
-    if(list[k]) list[k].visible=!!(bits>>k&1);
-  }
-}
-const myToppings=[], wearMine=()=>dress(mine.head.children[0],myToppings,wallet.worn,cheeseMat,MIRROR_ONLY);
-
-// ----- the stalls -----
-const writing=(panel,w,h,bg,lines)=>{ const g=panel.g; g.fillStyle=bg; g.fillRect(0,0,w,h); g.textAlign='center'; g.textBaseline='middle';
-  for(const [text,y,size,color] of lines){ g.fillStyle=color; g.font='bold '+size+'px system-ui'; g.fillText(text,w/2,y,w-16); } panel.tex.needsUpdate=true; };
-const entrance=canvasPanel(2.4,0.5,768,160,scene,0,3.12,-9.47);
-writing(entrance,768,160,'#d81b60',[['PIZZA SHOP',84,100,'#fff6d0']]);
-const purse=canvasPanel(2.2,0.55,704,176,scene,0,2.6,-14.48);
-const stalls=ITEMS.map((name,k)=>{
-  const x=(k-1)*1.9;
-  const sign=canvasPanel(0.9,0.36,450,180,scene,x,1.85,-13.25);
-  writing(sign,450,180,'#1b1033',[[name.toUpperCase(),58,58,'#ffd54a'],[PRICE+' Pizza Bucks',132,40,'#7df9ff']]);
-  const button=canvasPanel(0.6,0.2,360,120,scene,x,0.85,-12.94);
-  const sample={pos:[],nor:[],col:[],idx:[]}; piece(sample,k,0,0,0,-1,0); piece(sample,k,0,0,0,1,0);
-  const show=model(sample,scene,stickMat); show.position.set(x,1.35,-13.2); show.scale.setScalar(3.6);
-  return {name,k,x,button,show,armed:[true,true],sure:0};
-});
-function drawShop(){
-  writing(purse,704,176,'#1b1033',[['YOUR PIZZA BUCKS',48,38,'#ffd54a'],[String(wallet.bucks),120,84,'#7df9ff']]);
-  for(const s of stalls){
-    const bit=1<<s.k, own=wallet.owned&bit, on=wallet.worn&bit, poor=wallet.bucks<PRICE;
-    const [text,bg]=own?(on?['TAKE OFF','#6a3fb5']:['WEAR','#1e8e4a']):poor?['NOT ENOUGH','#555']:s.sure>0?['TAP AGAIN','#e65100']:['BUY '+PRICE,'#c2185b'];
-    writing(s.button,360,120,bg,[[text,62,54,'#fff']]);
-  }
-}
-function saveShop(){ remember('scrapShop',JSON.stringify(wallet)); wearMine(); drawShop(); net.changed++; }
-function pressStall(s){
-  const bit=1<<s.k;
-  if(wallet.owned&bit) wallet.worn^=bit;
-  else if(wallet.bucks<PRICE) return;
-  else if(!(s.sure>0)){ s.sure=4; return drawShop(); } // a second tap, so nothing is bought by accident
-  else { wallet.bucks-=PRICE; wallet.owned|=bit; wallet.worn|=bit; s.sure=0; }
-  sound?.pop(); saveShop();
-}
-function touchShop(tips){
-  for(const s of stalls) tips.forEach((p,i)=>{
-    const depth=p.z+12.94;
-    if(depth>0.08) s.armed[i]=true;
-    else if(s.armed[i] && depth<0.035 && depth>-0.07 && Math.abs(p.x-s.x)<0.3 && Math.abs(p.y-0.85)<0.11){ s.armed[i]=false; buzz(i); pressStall(s); }
-  });
-}
-function updateShop(dt){
-  for(const s of stalls){ s.show.rotation.y+=dt*1.4; if(s.sure>0 && (s.sure-=dt)<=0) drawShop(); }
-}
-wearMine(); drawShop();
 
 // ---------- Input ----------
 const keys={}; let yaw=0,pitch=-0.15,phase=0,turnReady=true;
@@ -1710,11 +1378,6 @@ const grips=[0,1].map(i=>{
   g.addEventListener('disconnected',()=>g.userData.source=null);
   return g;
 });
-const rays=[0,1].map(i=>{
-  const c=renderer.xr.getController(i); rig.add(c);
-  c.addEventListener('connected',e=>c.userData.hand=e.data.handedness);
-  return c;
-});
 let yHeld=false;
 const btn=document.getElementById('vr');
 const noVR=err=>{
@@ -1725,7 +1388,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 25)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 26)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   setMyName(nameBox.value); startSound();
@@ -1750,7 +1413,7 @@ renderer.setAnimationLoop(time=>{
   const dt=last===null?0.016:Math.min(0.033,Math.max(0.001,(time-last)/1000)); last=time;
   const inVR=renderer.xr.isPresenting;
   let head, hands=[null,null], quats=[null,null];
-  const webWant=[false,false], gripping=[false,false];
+  const gripping=[false,false];
   const turn=new THREE.Quaternion();
   let bodyYaw=yaw;
 
@@ -1764,7 +1427,6 @@ renderer.setAnimationLoop(time=>{
       const after=camera.position.clone().applyAxisAngle(UP,yaw);
       me.pos.x+=before.x-after.x; me.pos.z+=before.z-after.z;
       me.hands.forEach(h=>{h.anchor=null;h.last=null;}); me.touching=false; turnReady=false;
-      me.ropes.forEach(w=>w&&(w.last=null));
     }
     if(Math.abs(x)<0.3) turnReady=true;
     // first tracked frame: stand in front of the computer, facing it, wherever your play space is
@@ -1790,7 +1452,6 @@ renderer.setAnimationLoop(time=>{
         // Y on the left controller opens and closes the camera
         if(i===0){ const y=!!b[5]?.pressed; if(y&&!yHeld) toDesk(); yHeld=y; }
         smooth(fingers[i],'index',b[0]?.value||0,dt);
-        const pull=b[0]?.value||0; webWant[i]=webHeld[i]?pull>0.3:pull>0.6;
         smooth(fingers[i],'grip',b[1]?.value||0,dt);
         smooth(fingers[i],'thumb',b[4]?.pressed?1:0,dt);
       }
@@ -1805,7 +1466,6 @@ renderer.setAnimationLoop(time=>{
     head=new THREE.Vector3(0,1.1,0);
     hands=[0,1].map(i=>{ const h=desktopHand(i,mode,phase); return new THREE.Vector3(h.x,h.y,h.z).applyQuaternion(turn).add(head); });
     camera.position.copy(head); camera.rotation.set(pitch,0,0);
-    webWant[0]=!!keys.KeyQ; webWant[1]=!!keys.KeyE;
     [['KeyX','KeyZ','KeyC'],['KeyJ','KeyK','KeyL']].forEach(([ix,gr,th],i)=>{
       smooth(fingers[i],'index',keys[ix]?1:0,dt); smooth(fingers[i],'grip',keys[gr]?1:0,dt); smooth(fingers[i],'thumb',keys[th]?1:0,dt);
     });
@@ -1814,8 +1474,8 @@ renderer.setAnimationLoop(time=>{
   stepPlayer(me,head,hands,dt);
   me.hits.forEach(buzz);
   me.hits.forEach(i=>{ const a=me.hands[i].anchor; if(a) sound?.step(surfaceAt(a),Math.min(1,0.5+Math.hypot(me.vel.x,me.vel.y,me.vel.z)*0.15+0.2)); });
-  sound?.music(me.pos.z+head.z<-9.8);
-  if(me.pos.y<-5){ me.pos=V(SPAWN.x,1,SPAWN.z); me.vel=V(); release(0); release(1); }
+  sound?.music();
+  if(me.pos.y<-5){ me.pos=V(SPAWN.x,1,SPAWN.z); me.vel=V(); }
   rig.position.set(me.pos.x,me.pos.y,me.pos.z); rig.rotation.y=yaw;
 
   const base=new THREE.Vector3(me.pos.x,me.pos.y,me.pos.z);
@@ -1827,30 +1487,17 @@ renderer.setAnimationLoop(time=>{
   const look=new THREE.Euler(pitch,yaw,0,'YXZ');
   if(inVR) look.setFromQuaternion(turn.clone().multiply(camera.quaternion),'YXZ');
   const limit=(v,max)=>Math.max(-max,Math.min(max,v));
-  placeCheese(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
-  // shoot from the wrist when the trigger is pressed, let go when released
-  mine.hands.forEach((h,i)=>{
-    const wrist=new THREE.Vector3(0,0,0.035).applyQuaternion(h.quaternion).add(h.position);
-    if(webWant[i] && !webHeld[i]){
-      const ray=rays.find(c=>c.userData.hand===(i?'right':'left'));
-      const q=turn.clone().multiply(inVR&&ray?ray.quaternion:camera.quaternion);
-      shoot(i,wrist,new THREE.Vector3(0,0,-1).applyQuaternion(q).normalize());
-    }
-    if(!webWant[i] && webHeld[i]) release(i);
-    webHeld[i]=webWant[i];
-    updateWeb(i,dt,wrist,V(head.x,head.y,head.z));
-  });
+  placeCharacter(mine,myHead,look.y,limit(look.x,1.1),limit(look.z,0.8),myHands);
   if(inVR){
     // poke and grab with the fingertips you can see
     touchComputer(mine.hands.map((h,i)=>new THREE.Vector3(i?-0.018:0.018,0,-0.095).applyQuaternion(h.quaternion).add(h.position)));
-    touchShop(mine.hands.map((h,i)=>new THREE.Vector3(i?-0.018:0.018,0,-0.095).applyQuaternion(h.quaternion).add(h.position)));
     touchCamera(mine.hands.map(h=>new THREE.Vector3(0,0,-0.09).applyQuaternion(h.quaternion).add(h.position)),mine.hands.map(h=>h.quaternion),gripping);
   }
-  updateFallen(dt);
-  wobble(dt,myHead,bodyYaw);
+  jiggleButt(mine,dt);
+  moveEyes(dt,look.y,look.x);
   talk(dt,mine);
   sendMe(dt,myHead,[look.y,limit(look.x,1.1),limit(look.z,0.8)]);
-  updateRemotes(dt); updateShop(dt); refreshScreens();
+  updateRemotes(dt); refreshScreens();
   myTag.set(myName); myTag.sprite.position.set(myHead.x,myHead.y+0.45,myHead.z);
   filmFrame(dt,myHead,turn.clone().multiply(camera.quaternion));
   renderer.render(scene,camera);
