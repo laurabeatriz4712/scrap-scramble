@@ -1099,19 +1099,23 @@ function startRec(){
     recRenderer.setSize(w,h,false);
     let stream=recRenderer.domElement.captureStream(0), track=stream.getVideoTracks()[0];
     if(!track.requestFrame){ track.stop(); stream=recRenderer.domElement.captureStream(fps); track=stream.getVideoTracks()[0]; }
-    const audio=micStream?micStream.getAudioTracks():[];
+    startSound();
+    let audio=micStream?micStream.getAudioTracks():[], mix=null, voice=null;
+    if(sound){ mix=sound.ctx.createMediaStreamDestination(); sound.out.connect(mix);
+      if(micStream){ voice=sound.ctx.createMediaStreamSource(micStream); voice.connect(mix); }
+      audio=mix.stream.getAudioTracks(); }
     const type=['video/mp4;codecs=avc1.64002a,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4;codecs=avc1,opus','video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
     const media=new MediaRecorder(new MediaStream([track,...audio]),{mimeType:type,videoBitsPerSecond:bits});
     const chunks=[];
     media.ondataavailable=e=>e.data.size&&chunks.push(e.data);
     const began=performance.now();
     media.onstop=async()=>{
-      track.stop(); const seconds=(performance.now()-began)/1000;
+      track.stop(); if(mix){ sound.out.disconnect(mix); voice?.disconnect(); } const seconds=(performance.now()-began)/1000;
       cam.note='Preparing video...'; drawPanel();
       save(await fixVideo(new Blob(chunks,{type:media.mimeType}),seconds),media.mimeType,seconds);
     };
     media.start(1000);
-    cam.rec={media,track,fps,wait:0}; cam.note=audio.length?'Recording with mic':'Recording (mic is off)';
+    cam.rec={media,track,fps,wait:0}; cam.note=micStream?'Recording game + mic':'Recording game sound (mic off)';
   }catch(e){ cam.note='Cannot record: '+e.name; }
   drawPanel();
 }
@@ -1140,7 +1144,7 @@ function touchCamera(tips,quats,gripping){
     const reach=Math.abs(local.x)<TW/2+0.12 && Math.abs(local.y)<H/2+0.12 && Math.abs(local.z)<0.18;
     if(held<0 && gripping[i] && !wasGripping[i] && reach){
       held=i; const inv=quats[i].clone().invert();
-      holdOffset.copy(tablet.position).sub(p).applyQuaternion(inv); holdTurn.copy(inv).multiply(tablet.quaternion); buzz(i);
+      holdOffset.copy(tablet.position).sub(p).applyQuaternion(inv); holdTurn.copy(inv).multiply(tablet.quaternion); buzz(i); sound?.pop();
     }
     wasGripping[i]=gripping[i];
     if(held===i){ // it turns with your wrist so you can aim it, and stays put when you let go
@@ -1183,9 +1187,57 @@ function filmFrame(dt,head,look){
 }
 toDesk(); drawPanel();
 
+// ---------- Sound, all made in code (no audio files) ----------
+function makeSound(ctx){
+  const out=ctx.createGain(); out.gain.value=0.9; out.connect(ctx.destination);
+  const musicBus=ctx.createGain(); musicBus.gain.value=0.35; musicBus.connect(out);
+  const noise=ctx.createBuffer(1,ctx.sampleRate*0.3,ctx.sampleRate), n=noise.getChannelData(0);
+  for(let i=0;i<n.length;i++) n[i]=Math.random()*2-1;
+  const envelope=(to,t,peak,length,attack=0.004)=>{ const g=ctx.createGain(); g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(peak,t+attack); g.gain.exponentialRampToValueAtTime(0.0001,t+length); g.connect(to); return g; };
+  const tone=(to,t,f0,f1,peak,length,type='sine',attack)=>{ const o=ctx.createOscillator(); o.type=type;
+    o.frequency.setValueAtTime(f0,t); if(f1!==f0) o.frequency.exponentialRampToValueAtTime(f1,t+length);
+    o.connect(envelope(to,t,peak,length,attack)); o.start(t); o.stop(t+length+0.05); };
+  const hiss=(t,type,freq,q,peak,length)=>{ const s=ctx.createBufferSource(), f=ctx.createBiquadFilter(); s.buffer=noise;
+    f.type=type; f.frequency.value=freq; f.Q.value=q; s.connect(f); f.connect(envelope(out,t,peak,length)); s.start(t,Math.random()*0.05); s.stop(t+length+0.05); };
+  // a hand or body landing: every one is a little different
+  function step(surface,loud=1){
+    const t=ctx.currentTime, v=0.9+Math.random()*0.2;
+    if(surface==='carpet'){ hiss(t,'lowpass',650*v,0.5,0.55*loud,0.13); tone(out,t,95*v,55,0.25*loud,0.11); }
+    else { hiss(t,'bandpass',1900*v,1.2,0.35*loud,0.035); tone(out,t,210*v,130*v,0.55*loud,0.12,'triangle'); tone(out,t,480*v,420*v,0.18*loud,0.07); }
+  }
+  function pop(){ const t=ctx.currentTime; tone(out,t,260,950,0.6,0.11); hiss(t,'highpass',2500,0.7,0.18,0.025); }
+
+  // lobby music: a slow, quiet waltz with soft keys and a plucked bass
+  const hz=m=>440*Math.pow(2,(m-69)/12), BEAT=0.62;
+  const CHORDS=[[45,60,64,67],[50,60,65,69],[43,59,62,66],[48,59,64,67],[41,57,60,64],[47,57,62,65],[40,56,59,62],[45,57,60,64]];
+  const TUNE=[[76,0,72],[74,0,77],[74,71,0],[72,0,0],[72,69,72],[74,0,71],[68,0,71],[69,0,0]];
+  let next=0, bar=0;
+  function music(){
+    if(next<ctx.currentTime) next=ctx.currentTime+0.1;
+    while(next<ctx.currentTime+0.6){
+      const [bass,...chord]=CHORDS[bar%8];
+      tone(musicBus,next,hz(bass),hz(bass),0.35,BEAT*2.4,'triangle',0.02);
+      for(const beat of [1,2]) for(const m of chord) tone(musicBus,next+beat*BEAT,hz(m),hz(m),0.07,BEAT*0.9,'sine',0.015);
+      if(Math.floor(bar/8)%2) TUNE[bar%8].forEach((m,i)=>{ if(m){ tone(musicBus,next+i*BEAT,hz(m),hz(m),0.11,BEAT*1.6,'sine',0.01); tone(musicBus,next+i*BEAT,hz(m+12),hz(m+12),0.02,BEAT*0.8); } });
+      next+=BEAT*3; bar++;
+    }
+  }
+  return {ctx,out,step,pop,music};
+}
+let sound=null;
+function startSound(){ // browsers only allow audio after a click or key press
+  if(typeof AudioContext==='undefined') return;
+  if(!sound) sound=makeSound(new AudioContext());
+  if(sound.ctx.state!=='running') sound.ctx.resume();
+}
+// which floor is under this spot: the rug, or wood
+const surfaceAt=p=>p.y<0.12 && Math.abs(p.x)<7.3 && p.z>-2.65 && p.z<9.05 ? 'carpet' : 'wood';
+
 // ---------- Input ----------
 const keys={}; let yaw=0,pitch=-0.3,phase=0,turnReady=true;
-addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='KeyV') toDesk(); if(e.code==='KeyB'&&!e.repeat){ cam.rec?stopRec():startRec(); } if(e.code==='KeyH'){const h=document.getElementById('help'); h.hidden=!h.hidden;} if(e.code==='Space') e.preventDefault(); });
+addEventListener('keydown',e=>{ startSound(); keys[e.code]=true; if(e.code==='KeyV') toDesk(); if(e.code==='KeyB'&&!e.repeat){ cam.rec?stopRec():startRec(); } if(e.code==='KeyH'){const h=document.getElementById('help'); h.hidden=!h.hidden;} if(e.code==='Space') e.preventDefault(); });
+addEventListener('pointerdown',startSound);
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('blur',()=>{ for(const k in keys) keys[k]=false; });
 renderer.domElement.addEventListener('click',()=>{ try{ renderer.domElement.requestPointerLock()?.catch?.(()=>{}); }catch(e){} });
@@ -1213,9 +1265,10 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 21)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 22)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
+  startSound();
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
     let floor=true;
@@ -1294,6 +1347,8 @@ renderer.setAnimationLoop(time=>{
 
   stepPlayer(me,head,hands,dt);
   me.hits.forEach(buzz);
+  me.hits.forEach(i=>{ const a=me.hands[i].anchor; if(a) sound?.step(surfaceAt(a),Math.min(1,0.5+Math.hypot(me.vel.x,me.vel.y,me.vel.z)*0.15+0.2)); });
+  sound?.music();
   if(me.pos.y<-5){ me.pos=V(0,1,6.5); me.vel=V(); release(0); release(1); }
   rig.position.set(me.pos.x,me.pos.y,me.pos.z); rig.rotation.y=yaw;
 
