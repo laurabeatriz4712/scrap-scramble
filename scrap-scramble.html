@@ -31,12 +31,13 @@ const add=(a,b)=>V(a.x+b.x,a.y+b.y,a.z+b.z), sub=(a,b)=>V(a.x-b.x,a.y-b.y,a.z-b.
 const mul=(a,s)=>V(a.x*s,a.y*s,a.z*s), len=a=>Math.hypot(a.x,a.y,a.z), dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
 
 // Boxes are [centerX, centerY, centerZ, width, height, depth]
+const ROOF=[]; // [fromX, toX, height] of each ceiling step
 const BOXES = (()=>{
   const b=[[0,-0.5,0.25, 25,1,21.5], [0,4.5,-10, 25,9,1], [0,4.5,10.5, 25,9,1], [-12,4.5,0.25, 1,9,21.5], [12,4.5,0.25, 1,9,21.5]];
   // ceiling follows the three vaults in steps, so webs stick where you see wood
   for(const [mid,half,spring,rise] of [[0,4,5.3,3],[-7.75,3.75,5.3,2.1],[7.75,3.75,5.3,2.1]])
     for(let i=0;i<6;i++){ const w=half/3, x=mid-half+w*(i+0.5), t=(x-mid)/half, y=spring+rise*Math.sqrt(1-t*t*0.92);
-      b.push([x,y+0.3,0.25, w,0.6,20]); }
+      b.push([x,(y+10)/2,0.25, w,10-y,20]); ROOF.push([x-w/2,x+w/2,y]); }
   for(const s of [-1,1]) b.push(
     [s*4,2.65,-6, 0.62,5.3,0.62], [s*8.4,2.65,-2.6, 0.72,5.3,0.72], [s*5.4,2.65,-9.2, 0.55,5.3,0.55],
     [s*4,5.45,0.25, 0.4,0.36,19.5], [s*9.6,0.55,-9, 1.8,0.5,0.6], [s*7.9,0.22,-5.6, 1.5,0.25,0.8], [s*7.9,1.9,-5.6, 1.3,0.15,0.6],
@@ -64,6 +65,8 @@ function pushOut(p, r){
       const n=[0,0,0]; n[axis]=sign; normal=V(...n);
     }
   }
+  // nothing ever ends up above the ceiling, however fast it was going
+  for(const [from,to,y] of ROOF) if(q.x>=from && q.x<to && q.y>y-r+1e-4){ q=V(q.x,y-r,q.z); normal=V(0,-1,0); }
   return {pos:q, normal};
 }
 
@@ -170,7 +173,7 @@ function stepPlayer(P, head, hands, dt){
   if(P.ropes[0]||P.ropes[1]){ const sp=len(P.vel); if(sp>CFG.webSpeed) P.vel=mul(P.vel,CFG.webSpeed/sp); }
   // keep the head and torso out of walls
   let grounded=false;
-  for(const off of [head, add(head,V(0,-0.45,0))]){
+  for(const off of [head, add(head,V(0,-0.45,0)), head]){ // head again, in case the chest push moved it
     const at=add(P.pos,off), hit=pushOut(at,CFG.bodyR);
     if(hit.normal){
       P.pos=add(P.pos,sub(hit.pos,at));
@@ -1076,6 +1079,22 @@ function updateWeb(i,dt,wrist,head){
   drawStrand(w,i,k=>thin*(k===N-1&&w.state==='fly'?3:1),curl);
 }
 
+// ---------- Name tags (seen by players and in mirrors, never by the camera) ----------
+const nameTags=new Set();
+function makeTag(){
+  const canvas=document.createElement('canvas'); canvas.width=256; canvas.height=64;
+  const tex=new THREE.CanvasTexture(canvas); tex.colorSpace=THREE.SRGBColorSpace;
+  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false})); sprite.scale.set(0.48,0.12,1);
+  // a mirror flips pictures, so flip the letters back while it is drawing
+  sprite.onBeforeRender=(r,s,by)=>{ const flip=by===mirror.camera; tex.repeat.x=flip?-1:1; tex.offset.x=flip?1:0; };
+  let shown=null;
+  const set=name=>{ if(name===shown) return; shown=name; const g=canvas.getContext('2d'); g.clearRect(0,0,256,64);
+    g.textAlign='center'; g.textBaseline='middle'; g.font='bold 30px system-ui'; g.lineWidth=6; g.strokeStyle='#000';
+    g.strokeText(name,128,32,244); g.fillStyle='#fff'; g.fillText(name,128,32,244); tex.needsUpdate=true; };
+  nameTags.add(sprite);
+  return {sprite,set,dispose:()=>{ nameTags.delete(sprite); tex.dispose(); sprite.material.dispose(); }};
+}
+
 // ---------- Handheld camera ----------
 // Meta lists "Quest 3" for both the 3 and 3S. Anything else gets the safe Quest 2 limit.
 const isQuest3=/Quest 3/.test(navigator.userAgent||'');
@@ -1301,7 +1320,7 @@ function filmFrame(dt,head,look){
   // the little screen only updates when you are near it or recording, to save power
   const preview=++frame%4===0 && (rec || held>=0 || head.distanceTo(tablet.position)<4);
   if(!preview && !due) return;
-  tablet.visible=false;
+  tablet.visible=false; nameTags.forEach(t=>t.visible=false);
   if(due){ recRenderer.render(scene,shot); rec.track.requestFrame?.(); }
   if(preview){
     const xr=renderer.xr.enabled; renderer.xr.enabled=false;
@@ -1309,7 +1328,7 @@ function filmFrame(dt,head,look){
     renderer.setRenderTarget(view); renderer.render(scene,shot); renderer.setRenderTarget(before);
     renderer.xr.enabled=xr;
   }
-  tablet.visible=true;
+  tablet.visible=true; nameTags.forEach(t=>t.visible=true);
 }
 toDesk(); drawPanel();
 
@@ -1493,24 +1512,19 @@ function makeRemote(){
     return h;
   });
   const webs=[0,1].map(()=>{ const w=new THREE.Mesh(S.web,gooMat); w.visible=false; w.frustumCulled=false; root.add(w); return w; });
-  const tagCanvas=document.createElement('canvas'); tagCanvas.width=256; tagCanvas.height=64;
-  const tagTex=new THREE.CanvasTexture(tagCanvas); tagTex.colorSpace=THREE.SRGBColorSpace;
-  const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:tagTex,transparent:true,depthWrite:false})); tag.scale.set(0.48,0.12,1); root.add(tag);
-  return {root,head,torso,arms,hands,fingers,mouth,webs,tag,tagCanvas,tagTex,name:null,now:null};
+  const tag=makeTag(); root.add(tag.sprite);
+  return {root,head,torso,arms,hands,fingers,mouth,webs,tag,now:null};
 }
 const remotes=new Map();
 function updateRemotes(dt){
   for(const [id,r] of remotes) if(!net.peers.has(id)){
-    scene.remove(r.root); r.arms.forEach(a=>a.geometry.dispose()); r.tagTex.dispose(); r.tag.material.dispose(); remotes.delete(id);
+    scene.remove(r.root); r.arms.forEach(a=>a.geometry.dispose()); r.tag.dispose(); remotes.delete(id);
   }
   let built=false;
   for(const [id,p] of net.peers){
     let r=remotes.get(id);
     if(!r){ if(built) continue; built=true; remotes.set(id,r=makeRemote()); } // one new player per frame, to avoid a hitch
-    if(r.name!==p.name){
-      r.name=p.name; const g=r.tagCanvas.getContext('2d'); g.clearRect(0,0,256,64); g.textAlign='center'; g.textBaseline='middle'; g.font='bold 30px system-ui';
-      g.lineWidth=6; g.strokeStyle='#000'; g.strokeText(p.name,128,32); g.fillStyle='#fff'; g.fillText(p.name,128,32); r.tagTex.needsUpdate=true;
-    }
+    r.tag.set(p.name);
     // glide toward the latest message
     const s=p.state, k=r.now?1-Math.exp(-14*dt):1; r.now||=s.slice();
     for(let i=0;i<s.length;i++){
@@ -1527,10 +1541,11 @@ function updateRemotes(dt){
       const from=r.hands[i].position, along=new THREE.Vector3(s[27+i*3],s[28+i*3],s[29+i*3]).sub(from), length=along.length();
       w.position.copy(from).addScaledVector(along,0.5); w.scale.set(1,Math.max(0.01,length),1); w.quaternion.setFromUnitVectors(UP,along.normalize());
     });
-    r.tag.position.set(head.x,head.y+0.45,head.z);
+    r.tag.sprite.position.set(head.x,head.y+0.45,head.z);
   }
 }
 
+const myTag=makeTag(); myTag.sprite.layers.set(MIRROR_ONLY); scene.add(myTag.sprite);
 // send where you are, about 10 times a second
 let sendClock=0, shownChange=-1, placed=false;
 const round=v=>Math.round(v*1000)/1000;
@@ -1579,7 +1594,7 @@ const noVR=err=>{
   else if(err?.name) why=err.name+': '+err.message;
   btn.textContent='VR unavailable: '+why; btn.disabled=true; btn.style.maxWidth='320px';
 };
-if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 23)'; }).catch(noVR);
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(!ok) return noVR(); btn.disabled=false; btn.textContent='Enter VR (version 24)'; }).catch(noVR);
 else noVR();
 btn.onclick=async()=>{
   setMyName(nameBox.value); startSound();
@@ -1704,6 +1719,7 @@ renderer.setAnimationLoop(time=>{
   talk(dt,mine);
   sendMe(dt,myHead,[look.y,limit(look.x,1.1),limit(look.z,0.8)]);
   updateRemotes(dt); refreshScreens();
+  myTag.set(myName); myTag.sprite.position.set(myHead.x,myHead.y+0.45,myHead.z);
   filmFrame(dt,myHead,turn.clone().multiply(camera.quaternion));
   renderer.render(scene,camera);
 });
